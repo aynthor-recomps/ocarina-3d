@@ -8,6 +8,7 @@
 #include "gpu_iface.h"
 #include "menu.h"
 #include "settings.h"
+#include "thor_cutskip.h"
 #include "thor_panel.h"
 
 namespace {
@@ -108,7 +109,7 @@ void thor_options_install() {
     std::vector<thor_panel::Option> h;
     h.push_back({tr("Game speed"),
                  [] {
-                     const int v = g_settings.speed;
+                     const int v = thor_cutskip::speed_shown();
                      std::string s = std::to_string(v / 100) + (v % 100 ? "." + std::to_string(v % 100 / 10) : "") + "×";
                      return v == 100 ? s + " (" + tr("speed|Normal") + ")" : s;
                  },
@@ -118,5 +119,11 @@ void thor_options_install() {
                      settings_save();
                  },
                  tr("everything, music and voices included")});
+    h.push_back({tr("Skip story scenes"), [] { return on_off(g_settings.thor_cutskip); },
+                 [](int) {
+                     g_settings.thor_cutskip = !g_settings.thor_cutskip;
+                     settings_save();
+                 },
+                 tr("with START, while one plays")});
     thor_panel::set_options(std::move(o), std::move(h));
 }

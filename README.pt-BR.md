@@ -36,7 +36,7 @@ Você precisa da sua própria cópia do jogo, **versão europeia** (`.3ds`, `.cc
 - 🔘 **Botões do Thor no lugar do toque**: itens I e II, visão em primeira pessoa e a Ocarina, sem tocar na tela.
 - 🚀 **Turnip** (driver aberto da Adreno) embutido, usado quando o driver do sistema não tem algo que o jogo precisa.
 - ⚙️ **Opções**: qualidade gráfica, bordas suaves, tela de cima 16:9 ou original, nitidez, câmera no analógico direito, volume, FPS.
-- ⏩ **Hacks**: velocidade do jogo 1×, 1,5×, 2×, 2,5× ou 3× (o Thor aguenta 3×). No idioma do jogo (inglês, francês, alemão, italiano, espanhol, português).
+- ⏩ **Hacks**: velocidade do jogo 1×, 1,5×, 2×, 2,5× ou 3× (o Thor aguenta 3×), e **START pula as cenas da história** (a cena corre até o fim em poucos segundos, sem imagem nem som, então nada que ela dá ou marca se perde). No idioma do jogo (inglês, francês, alemão, italiano, espanhol, português).
 
 ## Modelos do AYN Thor
 
@@ -63,6 +63,7 @@ Uma cópia criptografada precisa também do `boot9.bin` do seu próprio 3DS, ao 
 | L3 | Visão em primeira pessoa (**VIEW**) |
 | R3 | A **Ocarina** |
 | Select | **Opções** (direcional para mover, A para mudar, B para fechar, L1/R1 para **Hacks**) |
+| Start, durante uma cena da história | Pula a cena (dá para desligar nos Hacks) |
 | Analógico direito | Câmera (dá para desligar nas Opções) |
 
 ## Créditos e licença

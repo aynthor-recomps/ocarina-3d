@@ -17,5 +17,9 @@
 | [Python](https://www.python.org) and [PyInstaller](https://pyinstaller.org) | PSF; GPL with an exception for the apps it makes |
 | Android NDK's link-time files and C++ library | Apache-2.0 with LLVM exceptions |
 
+Skipping story scenes reads the game's cutscene state at the offsets documented by the
+[Ocarina of Time 3D Randomizer](https://github.com/gamestabled/OoT3D_Randomizer) (used as a reference: none of its
+code is here).
+
 This repository contains none of the game's files: its code is recompiled, and its data read, from the player's own
 copy, on the player's own computer.

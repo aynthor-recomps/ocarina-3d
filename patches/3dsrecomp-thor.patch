@@ -22,7 +22,7 @@ index e3235b4..c215abd 100644
  if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
    # iPhone and iPad (cmake -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos or iphonesimulator): SDL3 built as
 diff --git a/runtime/frontend.cpp b/runtime/frontend.cpp
-index 729fe9d..69b66e1 100644
+index 729fe9d..f261a6a 100644
 --- a/runtime/frontend.cpp
 +++ b/runtime/frontend.cpp
 @@ -33,6 +33,7 @@
@@ -33,7 +33,7 @@ index 729fe9d..69b66e1 100644
  #include "touch.h"
  #include "uiview.h"
  
-@@ -89,6 +90,94 @@ static int swapped_layout(int l) {
+@@ -89,6 +90,95 @@ static int swapped_layout(int l) {
  // its own display; the main window then shows the top screen only
  static SDL_Window *window2;
  static SDL_Renderer *renderer2;
@@ -65,6 +65,7 @@ index 729fe9d..69b66e1 100644
 +// the port's own part of the bottom display (ports/ocarina-3d/thor): the strip under the picture and its options
 +#include "thor_panel.h"
 +#include "thor_sharpen.h"
++#include "thor_cutskip.h"
 +void thor_options_install();
 +bool thor_pad_touch(unsigned held, int &x, int &y);  // (thor_controls.cpp)
 +static bool thor_panel_open() { return thor_mode && thor_panel::is_open(); }
@@ -128,7 +129,7 @@ index 729fe9d..69b66e1 100644
  
  // Renderers made on the GPU backend's own Vulkan device (gpu::present_device), and SDL's Metal renderer with the
  // Metal backend: the screens' images go to them on the GPU (no read-back). Elsewhere (the software renderer, no
-@@ -214,19 +303,26 @@ static u64 shown_ver[2];  // display image versions already uploaded (per screen
+@@ -214,19 +304,26 @@ static u64 shown_ver[2];  // display image versions already uploaded (per screen
  // the bottom screen's picture: how much of it the game drew (alpha of its render target, sampled on a grid);
  // with its background hidden by the profile ("set"), what is left floats over the top screen
  static float bottom_cover = 1, bottom_opaque = 1;  // fractions of samples with alpha > 1/8, > 15/16
@@ -158,7 +159,7 @@ index 729fe9d..69b66e1 100644
      int ww, wh;
      SDL_GetWindowSize(window, &ww, &wh);
      float k = std::min((float)ww / layouts[from].w, (float)wh / layouts[from].h);
-@@ -313,6 +409,16 @@ void frontend_init() {
+@@ -313,6 +410,16 @@ void frontend_init() {
          SDL_free(ids);
      }
      if (const char *s = getenv("RECOMP_SCALE")) scale = atoi(s);
@@ -175,7 +176,7 @@ index 729fe9d..69b66e1 100644
      layout = std::clamp(g_settings.layout, 0, frontend_layout_count() - 1);
      if (getenv("RECOMP_TOUCH")) layout = kTouchLayout;  // (trying the touch controls on a Mac)
      init_present();
-@@ -323,6 +429,7 @@ void frontend_init() {
+@@ -323,6 +430,7 @@ void frontend_init() {
                                    (present_on ? SDL_WINDOW_VULKAN : 0));
      if (!window) FATAL("SDL_CreateWindow: %s\n", SDL_GetError());
      restore_geometry(window, g_settings.geom);
@@ -183,17 +184,17 @@ index 729fe9d..69b66e1 100644
      renderer = make_renderer(window);
      if (!renderer) FATAL("SDL_CreateRenderer: %s\n", SDL_GetError());
      SDL_SetRenderVSync(renderer, 0);
-@@ -347,6 +454,9 @@ void frontend_init() {
+@@ -347,6 +455,9 @@ void frontend_init() {
      touch::set_pip_hooks(pip_finger_at, pip_finger_gesture);
      if (g_settings.split) frontend_set_split(true);
      profile::load();
 +#ifdef RECOMP_THOR_PANEL
-+    if (thor_mode) thor_options_install();  // (after the profile: its camera options need it)
++    if (thor_mode) thor_options_install(), thor_cutskip::install();  // (after the profile: its camera options need it)
 +#endif
      stacks::init();
  }
  
-@@ -360,6 +470,13 @@ void frontend_set_layout(int l) {
+@@ -360,6 +471,13 @@ void frontend_set_layout(int l) {
      reshape(from, shown_layout());
  }
  void frontend_set_split(bool on) {
@@ -207,7 +208,7 @@ index 729fe9d..69b66e1 100644
      if (on == (window2 != nullptr)) return;
      const int from = shown_layout();
      if (on) {
-@@ -375,10 +492,14 @@ void frontend_set_split(bool on) {
+@@ -375,10 +493,14 @@ void frontend_set_split(bool on) {
          }
          renderer2 = make_renderer(window2);
          SDL_SetRenderVSync(renderer2, vsync);
@@ -223,7 +224,7 @@ index 729fe9d..69b66e1 100644
          if (g_settings.fullscreen2) SDL_SetWindowFullscreen(window2, true);
      } else {
          store_geometry(window2);
-@@ -395,6 +516,7 @@ void frontend_set_split(bool on) {
+@@ -395,6 +517,7 @@ void frontend_set_split(bool on) {
      SDL_RaiseWindow(window);
  }
  void frontend_set_fullscreen(bool on) { SDL_SetWindowFullscreen(window, on); }
@@ -231,7 +232,7 @@ index 729fe9d..69b66e1 100644
  void frontend_set_scale_mode(int mode) {
      if (scale_mode < 0) return;
      scale_mode = mode;
-@@ -436,6 +558,10 @@ void frontend_quit() {
+@@ -436,6 +559,10 @@ void frontend_quit() {
  
  // window pixels per 3DS pixel
  static float present_factor() {
@@ -242,7 +243,7 @@ index 729fe9d..69b66e1 100644
      SDL_FRect r;
      if (!SDL_GetRenderLogicalPresentationRect(renderer, &r) || r.w <= 0) return 1;
      return r.w / layouts[shown_layout()].w;
-@@ -447,6 +573,15 @@ static void update_auto_scale() {
+@@ -447,6 +574,18 @@ static void update_auto_scale() {
      static int pending, stable, load_cap = kMaxAutoScale, hot, cool;
      static u64 frames_before;
      if (scale_mode != 0) return;
@@ -255,10 +256,13 @@ index 729fe9d..69b66e1 100644
 +            load_cap);
 +    }
 +#endif
++#ifdef RECOMP_THOR_PANEL
++    if (thor_cutskip::skipping()) return;  // (a scene being skipped: nothing is drawn, the load says nothing)
++#endif
      if (frame_count % 60 == 0 && !paused) {
          const float b = gpu::busy();
          const int s = gpu::scale();
-@@ -626,7 +761,17 @@ static SDL_Texture *upload_screen(SDL_Renderer *r, int screen, ScreenTex &hires,
+@@ -626,7 +765,17 @@ static SDL_Texture *upload_screen(SDL_Renderer *r, int screen, ScreenTex &hires,
      const u32 fb = f.valid ? mem::vaddr_to_paddr(f.addr_left) : 0;
      const u64 ver = !fb ? 0 : gpu::use_display_image(fb, f.stride, screen ? 320 : 400, hires.tex ? shown[screen] : 0, [&](const gpu::ScreenImage &si) {
          int pitch = si.pitch;
@@ -276,7 +280,7 @@ index 729fe9d..69b66e1 100644
          if (!img) return;  // (keeps the texture as it is)
          const bool on_gpu = si.copy_to && img == si.px && on_device(r);
          if (!hires.tex || si.w != hires.w || si.h != hires.h || on_gpu != (hires.image != 0)) {
-@@ -750,7 +895,7 @@ static void type_text(const std::string &s) {
+@@ -750,7 +899,7 @@ static void type_text(const std::string &s) {
  }
  
  bool frontend_typing() { return typing; }
@@ -285,7 +289,7 @@ index 729fe9d..69b66e1 100644
  
  // With touch controls every layout is a canvas of the window's shape with the screens in the part the controls
  // leave. The touch layout puts them one above the other unless that makes them much smaller than one screen alone
-@@ -847,6 +992,7 @@ static void place_screens() {
+@@ -847,6 +996,7 @@ static void place_screens() {
      }
      const SDL_FRect area = screen_area(l);
      auto fit = [&](int screen) {
@@ -293,7 +297,7 @@ index 729fe9d..69b66e1 100644
          const float sw = screen ? 320 : 400, k = std::min(area.w / sw, area.h / 240.0f);
          return SDL_FRect{area.x + (area.w - sw * k) / 2, area.y + (area.h - 240 * k) / 2, sw * k, 240 * k};
      };
-@@ -932,7 +1078,7 @@ static void store_pip(float x, float y, float h) {
+@@ -932,7 +1082,7 @@ static void store_pip(float x, float y, float h) {
  
  // the mouse moving or resizing the corner screen; true if the event was used
  static bool pip_mouse(const SDL_Event &ev) {
@@ -302,7 +306,7 @@ index 729fe9d..69b66e1 100644
          pip_drag = 0;
          return false;
      }
-@@ -988,7 +1134,7 @@ static bool pip_mouse(const SDL_Event &ev) {
+@@ -988,7 +1138,7 @@ static bool pip_mouse(const SDL_Event &ev) {
  // Fingers on the corner screen (touch.h): what a window point is on (0 nothing, 1 its picture of the bottom
  // screen, 2 what moves it, 3 its resize handle) ...
  static int pip_finger_at(float wx, float wy) {
@@ -311,10 +315,34 @@ index 729fe9d..69b66e1 100644
      float lx, ly;
      SDL_RenderCoordinatesFromWindow(renderer, wx, wy, &lx, &ly);
      auto in = [&](const SDL_FRect &q) { return q.w && lx >= q.x && lx < q.x + q.w && ly >= q.y && ly < q.y + q.h; };
-@@ -1111,6 +1257,42 @@ static bool shot_due(u64 n) {
+@@ -1111,6 +1261,66 @@ static bool shot_due(u64 n) {
      return winshot && (std::string(",") + winshot + ",").find("," + std::to_string(n) + ",") != std::string::npos;
  }
  
++#ifdef RECOMP_THOR_PANEL
++// over the top screen while a story scene plays: that Start skips it, then that it is being skipped
++static void thor_scene_note(const SDL_FRect &top) {
++    const bool skip = thor_cutskip::skipping();
++    if (!skip && !thor_cutskip::in_scene()) return;
++    if (skip) {  // (nothing is drawn meanwhile: what the screen holds is not the game's)
++        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
++        SDL_RenderFillRect(renderer, &top);
++    }
++    static text::Texture t[2];
++    text::Texture &x = t[skip];
++    if (!x.tex) x = text::render(renderer, skip ? tr("Skipping the scene…") : tr("START: skip the scene"), 64, SDL_Color{255, 255, 255, 255}, true);
++    if (!x.tex || x.h <= 0) return;
++    const float h = top.h * (skip ? 0.06f : 0.04f), w = h * x.w / x.h, m = top.h * 0.035f;
++    const SDL_FRect d = skip ? SDL_FRect{top.x + (top.w - w) / 2, top.y + (top.h - h) / 2, w, h}
++                             : SDL_FRect{top.x + top.w - w - m, top.y + top.h - h - m, w, h};
++    const SDL_FRect bg{d.x - h * 0.45f, d.y - h * 0.2f, d.w + h * 0.9f, d.h + h * 0.4f};
++    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
++    SDL_SetRenderDrawColorFloat(renderer, 0, 0, 0, skip ? 0.7f : 0.5f);
++    SDL_RenderFillRect(renderer, &bg);
++    SDL_RenderTexture(renderer, x.tex, nullptr, &d);
++}
++#endif
++
 +// the Thor's strip under the bottom screen: our own buttons (for now the menu)
 +static void thor_draw_strip() {
 +#ifdef RECOMP_THOR_PANEL
@@ -354,7 +382,7 @@ index 729fe9d..69b66e1 100644
  static void present() {
      static u32 top[400 * 240], bottom[320 * 240];
      // faster than the 3DS: draw at most every 12 ms (a display shows no more), except the frames being captured
-@@ -1123,8 +1305,10 @@ static void present() {
+@@ -1123,8 +1333,10 @@ static void present() {
      }
      last_drawn = t;
      SDL_Texture *t_top = upload_screen(renderer, 0, hi_top, tex_top, top);
@@ -367,7 +395,7 @@ index 729fe9d..69b66e1 100644
      gpu::present_images_done();
      {
          const double ms = std::chrono::duration<double, std::milli>(steady_clock::now() - t).count();
-@@ -1132,14 +1316,40 @@ static void present() {
+@@ -1132,14 +1344,40 @@ static void present() {
          ui_times.get_max = std::max(ui_times.get_max, ms);
          ui_times.frames++;
      }
@@ -378,7 +406,7 @@ index 729fe9d..69b66e1 100644
 +        const u32 fb = f.valid ? mem::vaddr_to_paddr(f.addr_left) : 0;
 +        if (fb) {
 +            const u64 v = gpu::use_display_image(fb, f.stride, 320, bottom_ver, [&](const gpu::ScreenImage &si) {
-+                if (si.px) thor_android::bottom_image(si.px, si.w, si.h, si.pitch);
++                if (si.px && !thor_cutskip::skipping()) thor_android::bottom_image(si.px, si.w, si.h, si.pitch);
 +            });
 +            if (v) {
 +                bottom_ver = v;
@@ -410,7 +438,7 @@ index 729fe9d..69b66e1 100644
          write_window_shot(renderer2, "window2");
          present_renderer(renderer2);
      }
-@@ -1149,7 +1359,7 @@ static void present() {
+@@ -1149,7 +1387,7 @@ static void present() {
      const Placement &pl = placement;
      const float f = present_factor();
      gpu::set_key_black_bottom(onescreen::active());
@@ -419,16 +447,20 @@ index 729fe9d..69b66e1 100644
                           pl.panel && pl.alpha > 0.5f ? pl.bottom : SDL_FRect{});
      auto draw = [&](int screen) {
          const SDL_FRect &d = screen ? pl.bottom : pl.top;
-@@ -1197,7 +1407,7 @@ static void present() {
+@@ -1197,8 +1435,11 @@ static void present() {
          }
      }
      // the HUD over the top screen: the bottom screen's information when it is out of sight (or always)
 -    const bool bottom_seen = window2 || (pl.bottom.w && (pl.pip != 1 || pl.alpha > 0.5f));
 +    const bool bottom_seen = bottom_apart() || (pl.bottom.w && (pl.pip != 1 || pl.alpha > 0.5f));
      if (pl.top.w && pl.pip != 0 && (g_settings.hud == 2 || (g_settings.hud == 1 && !bottom_seen))) hud::draw(renderer, pl.top);
++#ifdef RECOMP_THOR_PANEL
++    if (thor_mode && pl.top.w) thor_scene_note(pl.top);
++#endif
      onescreen::draw(renderer, t_bottom, f);
      if (touch::enabled() && !menu::is_open() && !menu::keyboard_open()) touch::draw();
-@@ -1271,6 +1481,24 @@ static void parse_script() {
+     menu::draw();
+@@ -1271,6 +1512,24 @@ static void parse_script() {
              script_keys.push_back({f, SDL_SCANCODE_UNKNOWN, (SDL_EventType)0, 0, 0, 0, n.substr(5)});
              continue;
          }
@@ -453,7 +485,38 @@ index 729fe9d..69b66e1 100644
          if (n.rfind("TOUCH_", 0) == 0) {
              ScriptKey k{f, SDL_SCANCODE_UNKNOWN};
              const size_t at = n.find('@');
-@@ -1519,6 +1747,26 @@ static void poll_input_devices(u32 &buttons, s16 &cx, s16 &cy, bool &touch, u16
+@@ -1498,6 +1757,30 @@ static void poll_input_devices(u32 &buttons, s16 &cx, s16 &cy, bool &touch, u16
+             if (e.cx) cx = (s16)e.cx;
+             if (e.cy) cy = (s16)e.cy;
+         }
++#ifdef __ANDROID__
++    // (tests on a Thor, with THOR_STATS: a file "press" beside the saves, such as "A" or "START" or "DDOWN+A", is
++    // pressed for 8 VBlanks, then removed)
++    if (static const bool press_file = getenv("THOR_STATS"); press_file) {
++        static u32 press;
++        static u64 until;
++        if (frame_count % 15 == 0)
++            if (FILE *f = fopen("press", "r")) {
++                char n[64] = {};
++                fgets(n, sizeof n - 1, f);
++                fclose(f);
++                remove("press");
++                static const std::pair<const char *, u32> names[] = {
++                    {"A", BTN_A}, {"B", BTN_B}, {"X", BTN_X}, {"Y", BTN_Y}, {"START", BTN_START}, {"SELECT", BTN_SELECT},
++                    {"DUP", BTN_UP}, {"DDOWN", BTN_DOWN}, {"DLEFT", BTN_LEFT}, {"DRIGHT", BTN_RIGHT}, {"L", BTN_L}, {"R", BTN_R}};
++                press = 0;
++                for (char *t = strtok(n, "+\r\n "); t; t = strtok(nullptr, "+\r\n "))
++                    for (auto &[nm, b] : names)
++                        if (!strcmp(t, nm)) press |= b;
++                until = frame_count + 8;
++            }
++        if (frame_count < until) buttons |= press;
++    }
++#endif
+     // touch: mouse on the bottom screen
+     float mx, my;
+     SDL_MouseButtonFlags mb = SDL_GetMouseState(&mx, &my);
+@@ -1519,6 +1802,27 @@ static void poll_input_devices(u32 &buttons, s16 &cx, s16 &cy, bool &touch, u16
              key_tap_start = frame_count;
          }
      }
@@ -475,12 +538,13 @@ index 729fe9d..69b66e1 100644
 +        int x, y;
 +        if (thor_pad_touch(held, x, y) && !touch) touch = true, tx = (u16)x, ty = (u16)y;
 +        buttons &= ~(BTN_ZL | BTN_ZR);  // (the triggers are the item slots here)
++        buttons = thor_cutskip::filter(buttons, BTN_START, BTN_A, frame_count);  // (Start skips a story scene)
 +    }
 +#endif
      if (!touch && frame_count < hud_tap_until) {  // the HUD button (profile: "button tap x y")
          touch = true;
          tx = (u16)std::clamp(hud_tap_x, 0, 319);
-@@ -1528,9 +1776,24 @@ static void poll_input_devices(u32 &buttons, s16 &cx, s16 &cy, bool &touch, u16
+@@ -1528,9 +1832,24 @@ static void poll_input_devices(u32 &buttons, s16 &cx, s16 &cy, bool &touch, u16
          touch::poll(buttons, cx, cy, touch, tx, ty);
          return;
      }
@@ -506,7 +570,7 @@ index 729fe9d..69b66e1 100644
          if (lx >= 0 && lx < 320 && ly >= 0 && ly < 240) {
              touch = true;
              tx = (u16)lx;
-@@ -1548,7 +1811,7 @@ static void poll_input_devices(u32 &buttons, s16 &cx, s16 &cy, bool &touch, u16
+@@ -1548,7 +1867,7 @@ static void poll_input_devices(u32 &buttons, s16 &cx, s16 &cy, bool &touch, u16
  
  // Tab, a right stick click or the swap button: the other screen (for now, when the game's profile picks it)
  static void swap_screens() {
@@ -515,7 +579,7 @@ index 729fe9d..69b66e1 100644
      if (onescreen::active()) {  // one-screen play: the bottom screen's buttons are in the hub
          onescreen::toggle_hub();
          return;
-@@ -1800,6 +2063,14 @@ void frontend_run() {
+@@ -1800,6 +2119,14 @@ void frontend_run() {
                  SDL_free(ids);
                  if (!pad) touch::gamepad(false);
              }
@@ -530,7 +594,7 @@ index 729fe9d..69b66e1 100644
              // Select + Start: the menu, for gamepads whose Home button the system keeps (iOS)
              if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && pad && !menu::is_open() &&
                  ((ev.gbutton.button == SDL_GAMEPAD_BUTTON_START && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK)) ||
-@@ -1839,6 +2110,28 @@ void frontend_run() {
+@@ -1839,6 +2166,28 @@ void frontend_run() {
                      ev.type == SDL_EVENT_MOUSE_BUTTON_UP || ev.type == SDL_EVENT_MOUSE_WHEEL)
                      continue;
              }
@@ -559,7 +623,7 @@ index 729fe9d..69b66e1 100644
              if (!touch::enabled() && pip_mouse(ev)) continue;
              if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT &&
                  onescreen::overlay_open() && SDL_GetWindowFromID(ev.button.windowID) == window) {
-@@ -1858,11 +2151,19 @@ void frontend_run() {
+@@ -1858,11 +2207,19 @@ void frontend_run() {
              }
          }
          if (touch::take_menu()) menu::toggle();
@@ -580,7 +644,7 @@ index 729fe9d..69b66e1 100644
          if (in_background) {  // (iOS) until the app is back on screen
              std::this_thread::sleep_for(milliseconds(50));
              next_vblank = steady_clock::now();
-@@ -1903,6 +2204,9 @@ void frontend_run() {
+@@ -1903,6 +2260,9 @@ void frontend_run() {
                  if (typing) SDL_StartTextInput(window);
                  else if (!menu::keyboard_open()) SDL_StopTextInput(window);
              }
@@ -590,6 +654,36 @@ index 729fe9d..69b66e1 100644
              present();
              static const char *peek = getenv("RECOMP_PEEK");
              if (peek) {
+diff --git a/runtime/gpu/gpu.cpp b/runtime/gpu/gpu.cpp
+index 7c40e83..cf1a129 100644
+--- a/runtime/gpu/gpu.cpp
++++ b/runtime/gpu/gpu.cpp
+@@ -361,6 +361,7 @@ void init_special() {
+     }
+ }
+ 
++std::atomic<bool> skip_draws;
+ void handle_special(u32 id, u32 value) {
+     u32 *regs = g.regs;
+     if (id >= R::VS + R::SH_FLOAT_DATA && id < R::VS + R::SH_FLOAT_DATA + 8) {
+@@ -474,7 +475,7 @@ void handle_special(u32 id, u32 value) {
+     case R::DRAW:
+     case R::DRAW_INDEXED:
+         if (g_trace) LOG("gpu trace: draw%s n=%u\n", id == R::DRAW_INDEXED ? " indexed" : "", regs[R::NUM_VERTICES]);
+-        vtx_draw(id == R::DRAW_INDEXED);
++        if (!skip_draws.load(std::memory_order_relaxed)) vtx_draw(id == R::DRAW_INDEXED);
+         break;
+     case R::GS + R::SH_BOOL:
+         for (int i = 0; i < 16; i++) g.gs.b[i] = (regs[id] >> i) & 1;
+@@ -567,6 +568,8 @@ void init() {
+     raster_init();
+ }
+ 
++void set_skip_draws(bool on) { skip_draws = on; }
++
+ void ensure_init() {
+     if (!inited) init();
+ }
 diff --git a/runtime/gpu/vertex.cpp b/runtime/gpu/vertex.cpp
 index 06172f8..5990f47 100644
 --- a/runtime/gpu/vertex.cpp
@@ -705,6 +799,30 @@ index f02f23e..43056a2 100644
      std::lock_guard<std::recursive_mutex> lk(vk_mtx);
      const u64 ph = shader_program_hash(p);
      const VsSpec sp = vs_spec(p, s);
+diff --git a/runtime/gpu_iface.h b/runtime/gpu_iface.h
+index 168d211..ad74329 100644
+--- a/runtime/gpu_iface.h
++++ b/runtime/gpu_iface.h
+@@ -55,6 +55,7 @@ float busy();  // fraction of the last ~2 s the GPU spent on our work (0 without
+ // Texture filter of the Metal backend: upscales the game's textures once when they are loaded (0 = off,
+ // the default; GPU_TEX_FILTER=<mode> at launch). Callable from any thread; takes effect at the next draw.
+ void set_texture_filter(int mode);
++void set_skip_draws(bool on);  // draws are left out (the game runs on, nothing is drawn: a fast-forward)
+ int texture_filter_count();                 // modes, including 0 (off)
+ const char *texture_filter_name(int mode);  // "Off", "Sharp", "Smooth"
+ // (Metal) clear render targets to transparent after each display transfer from them, before the next draw into
+diff --git a/runtime/gpu_weak.cpp b/runtime/gpu_weak.cpp
+index 34fd94b..3ca7353 100644
+--- a/runtime/gpu_weak.cpp
++++ b/runtime/gpu_weak.cpp
+@@ -3,6 +3,7 @@
+ 
+ namespace gpu {
+ __attribute__((weak)) void init() {}
++__attribute__((weak)) void set_skip_draws(bool) {}
+ __attribute__((weak)) void process_command_list(u32, u32) {}
+ __attribute__((weak)) void memory_fill(u32, u32, u32, u32) {}
+ __attribute__((weak)) void display_transfer(u32, u32, u32, u32, u32) {}
 diff --git a/runtime/main.cpp b/runtime/main.cpp
 index aff632d..6ee8132 100644
 --- a/runtime/main.cpp
@@ -826,37 +944,39 @@ index 709be73..5d3b792 100644
                      if (base + off >= x.off && base + off < x.off + x.size)
                          n = pread(x.fd, gptr(dst), (size_t)std::min<u64>(len, x.off + x.size - base - off),
 diff --git a/runtime/settings.cpp b/runtime/settings.cpp
-index 947f95d..d4fedef 100644
+index 947f95d..e68c121 100644
 --- a/runtime/settings.cpp
 +++ b/runtime/settings.cpp
-@@ -48,6 +48,8 @@ void settings_load() {
+@@ -48,6 +48,9 @@ void settings_load() {
      num("speed", s.speed);
      num("volume", s.volume);
      num("show_fps", s.show_fps);
 +    num("thor_sharp", s.thor_sharp);
++    num("thor_cutskip", s.thor_cutskip);
 +    num("thor_wide", s.thor_wide);
      num("aim_speed", s.aim_speed);
      num("clock_offset", s.clock_offset);
      num("auto_backup", s.auto_backup);
-@@ -90,7 +92,8 @@ void settings_save() {
+@@ -90,7 +93,8 @@ void settings_save() {
        << "\npip=" << s.pip << "\npip_corner=" << s.pip_corner << "\npip_x=" << s.pip_x << "\npip_y=" << s.pip_y
        << "\npip_size=" << s.pip_size << "\nauto_focus=" << s.auto_focus << "\nhud=" << s.hud
        << "\ntex_filter=" << s.tex_filter << "\nitem_stacks=" << s.stack_items << "\naim_speed=" << s.aim_speed
 -      << "\nfree_camera=" << s.free_camera << "\ncamera_invert_y=" << s.camera_invert_y << "\n";
 +      << "\nfree_camera=" << s.free_camera << "\ncamera_invert_y=" << s.camera_invert_y
-+      << "\nthor_sharp=" << s.thor_sharp << "\nthor_wide=" << s.thor_wide << "\n";
++      << "\nthor_sharp=" << s.thor_sharp << "\nthor_wide=" << s.thor_wide << "\nthor_cutskip=" << s.thor_cutskip << "\n";
  }
  
  // ---- saves
 diff --git a/runtime/settings.h b/runtime/settings.h
-index 62331e9..9aee7e2 100644
+index 62331e9..b9a1018 100644
 --- a/runtime/settings.h
 +++ b/runtime/settings.h
-@@ -35,6 +35,8 @@ struct Settings {
+@@ -35,6 +35,9 @@ struct Settings {
      bool stack_items = true;   // stacks in the pockets, for games whose profile has them (runtime/stacks.cpp)
      bool free_camera = true;       // the right stick turns the camera, for games whose profile has it (freecam.cpp)
      bool camera_invert_y = false;  // ...pushed up, it looks down
 +    bool thor_wide = true;         // the AYN Thor's top display: 16:9 (3D seen wider, the rest stretched), or the 3DS's 5:3
++    bool thor_cutskip = true;      // the AYN Thor's Hacks: Start skips a story scene (the port's thor_cutskip.cpp)
 +    int thor_sharp = 2;            // the AYN Thor's bottom display: sharpening of the picture, 0 off, 1 low, 2 medium, 3 high
  };
  
