@@ -21,12 +21,13 @@
 
 ## Download
 
-| Your computer | Converter |
-|:--|:--|
-| **Mac** (Apple silicon, macOS 13+) | [Ocarina3D-Converter-macOS.zip](https://github.com/aynthor-recomps/ocarina-3d/releases/latest/download/Ocarina3D-Converter-macOS.zip) |
-| **Windows** 10 or 11 (64-bit) | [Ocarina3D-Converter-Windows.zip](https://github.com/aynthor-recomps/ocarina-3d/releases/latest/download/Ocarina3D-Converter-Windows.zip) |
+| Where | Converter | It makes |
+|:--|:--|:--|
+| **AYN Thor** (Android) | [Ocarina3D-Converter-Android.apk](https://github.com/aynthor-recomps/ocarina-3d/releases/latest/download/Ocarina3D-Converter-Android.apk) | The game, installed on the Thor itself |
+| **Mac** (Apple silicon, macOS 13+) | [Ocarina3D-Converter-macOS.zip](https://github.com/aynthor-recomps/ocarina-3d/releases/latest/download/Ocarina3D-Converter-macOS.zip) | The game **to play on the Mac**, or the `.apk` for the Thor |
+| **Windows** 10 or 11 (64-bit) | [Ocarina3D-Converter-Windows.zip](https://github.com/aynthor-recomps/ocarina-3d/releases/latest/download/Ocarina3D-Converter-Windows.zip) | The `.apk` for the Thor (playing on Windows: coming next) |
 
-You need your own copy of the game, **European version** (`.3ds`, `.cci`, `.cxi` or `.cia`). The converter turns it into an Android app (`.apk`) for the Thor, on your own computer. **No game files are included.**
+You need your own copy of the game, **European version** (`.3ds`, `.cci`, `.cxi` or `.cia`). The converter makes the game from it, on your own device. **No game files are included.**
 
 ## What's better than an emulator
 
@@ -49,9 +50,13 @@ The game picks its resolution by itself (**Graphics quality: Automatic**) and lo
 
 ## How to install
 
-1. Open the converter on your computer and choose your copy of the game.
-2. Click **Convert** and save the `.apk` (a few minutes; about 500 MB, the game is inside it).
-3. Copy the `.apk` to the Thor and open it there to install it.
+**On the Thor:** install the Android converter, open it, choose your copy of the game and tap **Convert and install** (some minutes; it needs about 2 GB free while it works).
+
+**On a computer:**
+
+1. Open the converter and choose what to make: **Install on this Mac** or **Make an .apk**.
+2. Choose your copy of the game and click **Convert** (a few minutes).
+3. On the Mac the game is now in Applications. The `.apk` (about 500 MB, the game is inside it): copy it to the Thor and open it there to install it.
 
 An encrypted copy also needs `boot9.bin` from your own 3DS, next to the game file (or in Azahar's or Citra's `sysdata` folder).
 
