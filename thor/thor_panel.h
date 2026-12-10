@@ -18,7 +18,7 @@ struct Option {
     std::function<void(int dir)> change;
     std::string note;  // shown under the value, small ("" none)
 };
-void set_options(std::vector<Option> opts);
+void set_options(std::vector<Option> opts, std::vector<Option> hacks);  // the Options and Hacks pages
 
 bool is_open();
 // a finger on the bottom display, in its pixels (any thread). True: the panel took it, the game must not see it.
@@ -26,7 +26,8 @@ bool touch(bool down, float x, float y);
 // the Thor's buttons (any thread): Select opens and closes the options; while they are open the d-pad moves between
 // the rows and changes the value, A changes it too, B closes. True: the panel took the button, the game must not
 // see it.
-enum Pad { PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_OK, PAD_BACK, PAD_MENU };
+// L1 / R1 (PAD_PAGE) go between the pages.
+enum Pad { PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT, PAD_OK, PAD_BACK, PAD_MENU, PAD_PAGE };
 bool pad(Pad b);
 // the bottom screen's picture as it changes (R G B A bytes, pitch in pixels): the strip takes on its lower edge's
 // look (colour; wood or stone)

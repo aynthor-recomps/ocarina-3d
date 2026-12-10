@@ -263,11 +263,13 @@ int text(Canvas &cv, const std::string &s, float x, float cy, float size, u32 rg
 
 // ---- the state
 std::mutex m;
-std::vector<Option> options;  // (m)
+std::vector<Option> lists[2];  // (m) the pages: Options, Hacks
+int page;                      // (m) the page shown
+std::vector<Option> &cur() { return lists[page]; }  // (m)
 bool open_now;                // (m)
 int pressed = -1;             // (m) what a finger is on: kOptionsBtn, kBack, kRow + i (* 2 + 1: its right half)
 int focus = -1;               // (m) the row last changed, or the one the d-pad is on (its brackets)
-std::vector<std::pair<int, int>> todo;  // (m) changes asked for: (row, dir), or -1 open / -2 close / -3 open on the first row
+std::vector<std::pair<int, int>> todo;  // (m) changes asked for: (row, dir), or -2 close, or a page to open (see overlay)
 bool dirty = true;            // (m)
 Canvas cv;
 uint64_t ver = 1;
@@ -282,27 +284,32 @@ Canvas layer;           // what lies on the material (grooves, ornament, the but
 int layer_state = -1;   // (pressed) the layer was made for
 std::vector<std::string> shown_values;  // the values as last drawn (redrawn when one changes elsewhere)
 
-constexpr int kOptionsBtn = 1, kBack = 2, kRow = 100;
+constexpr int kOptionsBtn = 1, kBack = 2, kHacksBtn = 3, kTab = 10, kRow = 100;  // (kTab + page: the header's tabs)
 // the strip's Options tablet; the options' rows, header and Back
 constexpr float SB_X0 = 868, SB_Y0 = 954, SB_X1 = 1206, SB_Y1 = 1052;
+constexpr float HB_X0 = 560, HB_X1 = 838;  // the Hacks tablet, left of Options
 constexpr float HD_Y0 = 26, HD_Y1 = 122, ROW_X0 = 54, ROW_X1 = 1186;
 constexpr float AREA_Y0 = 150, AREA_Y1 = 930;  // the rows' area, between the header and Back
 constexpr float BK_X0 = 34, BK_Y0 = 958, BK_X1 = 336, BK_Y1 = 1054;
 constexpr float VAL_X0 = 760;  // the value's part of a row (its arrows at both ends)
-float row_gap() { return options.size() > 6 ? 12.0f : 24.0f; }  // (m) (closer, and lower, when there are more)
+float row_gap() { return cur().size() > 6 ? 12.0f : 24.0f; }  // (m) (closer, and lower, when there are more)
 float row_h() {  // (m)
-    const float n = (float)std::max<size_t>(options.size(), 1);
+    const float n = (float)std::max<size_t>(cur().size(), 1);
     return std::min(108.0f, (AREA_Y1 - AREA_Y0 - (n - 1) * row_gap()) / n);
 }
 float row_y0(int i) {  // (m) the rows centred in their area
-    const float n = (float)options.size(), all = n * row_h() + (n - 1) * row_gap();
+    const float n = (float)cur().size(), all = n * row_h() + (n - 1) * row_gap();
     return AREA_Y0 + std::max(0.0f, (AREA_Y1 - AREA_Y0 - all) / 2) + i * (row_h() + row_gap());
 }
 
 int hit(float x, float y) {  // (m)
-    if (!open_now) return x >= SB_X0 && x < SB_X1 && y >= SB_Y0 && y < SB_Y1 + 8 ? kOptionsBtn : -1;
+    if (!open_now) {
+        if (y < SB_Y0 || y >= SB_Y1 + 8) return -1;
+        return x >= SB_X0 && x < SB_X1 ? kOptionsBtn : x >= HB_X0 && x < HB_X1 ? kHacksBtn : -1;
+    }
+    if (y >= HD_Y0 && y < HD_Y1 && x >= 36 && x < 1204) return kTab + (x >= W / 2.0f ? 1 : 0);
     if (x >= BK_X0 && x < BK_X1 && y >= BK_Y0 && y < BK_Y1 + 8) return kBack;
-    for (size_t i = 0; i < options.size(); i++)
+    for (size_t i = 0; i < cur().size(); i++)
         if (x >= ROW_X0 && x < ROW_X1 && y >= row_y0(i) && y < row_y0(i) + row_h())
             return kRow + (int)i * 2 + (x >= VAL_X0 && x < (VAL_X0 + ROW_X1) / 2 ? 0 : 1);
     return -1;
@@ -334,7 +341,7 @@ void make_maps() {
             crack_map[i] = smooth(0.025f, 0.0f, std::fabs(fbm(x / 110.0f + 5, Y / 40.0f + 9, 3) - 0.5f));
         }
 }
-void make_layer(bool p) {
+void make_layer(int p) {
     std::fill(layer.px.begin() + (size_t)PIC_H * W, layer.px.end(), 0u);
     // the picture's lower edge: a shadow cast on the strip, then a groove (dark, its lit lower lip)
     for (int y = PIC_H; y < PIC_H + 16; y++)
@@ -342,12 +349,12 @@ void make_layer(bool p) {
     fill(layer, 0, PIC_H + 2, W, PIC_H + 5, 1.5f, hex(0x000000, 0.7f));
     fill(layer, 0, PIC_H + 5, W, PIC_H + 7, 1, hex(0xffffff, 0.16f));
     // a carved panel with the ornament: a gold inlay with diamonds, as the game's frames have
-    each(layer, 30, 958, SB_X0 - 30, 1050, 14, 2, [&](int x, int y, float d) {
+    each(layer, 30, 958, HB_X0 - 30, 1050, 14, 2, [&](int x, int y, float d) {
         if (d < 0) layer.blend(x, y, hex(0x000000, 0.2f));
         if (std::fabs(d + 1.5f) < 1.8f) layer.blend(x, y, hex(0x000000, 0.75f), clamp01(1.8f - std::fabs(d + 1.5f)));
         if (std::fabs(d - 2.0f) < 1.4f) layer.blend(x, y, hex(0xffffff, 0.2f), clamp01(1.4f - std::fabs(d - 2.0f)));
     });
-    const float cy = 1004, x0 = 74, x1 = SB_X0 - 74;
+    const float cy = 1004, x0 = 74, x1 = HB_X0 - 74;
     fill(layer, x0, cy - 3, x1, cy + 3, 2, hex(0x000000, 0.8f));
     fill(layer, x0 + 2, cy - 1, x1 - 2, cy + 1, 1, hex(0xc9a24e, 0.8f));
     fill(layer, x0, cy + 3, x1, cy + 5, 1, hex(0xffffff, 0.15f));
@@ -369,16 +376,21 @@ void make_layer(bool p) {
         dia(x - r * 0.12f, cy - r * 0.12f, r * 0.18f, hex(0xfff2b0, 0.8f));
     }
     // the Options button, a slab of the game's stone
-    const float mid = stone_button(layer, SB_X0, SB_Y0 - 6, SB_X1, SB_Y1 + 4, p);
+    const float mid = stone_button(layer, SB_X0, SB_Y0 - 6, SB_X1, SB_Y1 + 4, p == kOptionsBtn);
     cog(layer, SB_X0 + 62, mid, 23);
     text(layer, tr("Options"), SB_X0 + 112, mid, 46, 0xffffffff, 4.5f);
+    // the Hacks button beside it: a fast-forward sign
+    const float hm = stone_button(layer, HB_X0, SB_Y0 - 6, HB_X1, SB_Y1 + 4, p == kHacksBtn);
+    for (float dx : {0.0f, 24.0f})
+        triangle(layer, HB_X0 + 34 + dx, hm - 20, HB_X0 + 34 + dx, hm + 20, HB_X0 + 62 + dx, hm, hex(0xf0cd3c), hex(0x3b2a02));
+    text(layer, tr("Hacks"), HB_X0 + 112, hm, 46, 0xffffffff, 4.5f);
     layer_state = p;
 }
 void draw_strip() {
     cv.clear(0, PIC_H);
     if (wood_map.empty()) make_maps();
-    const bool p = pressed == kOptionsBtn;
-    if (layer_state != (int)p) make_layer(p);
+    const int p = pressed == kOptionsBtn || pressed == kHacksBtn ? pressed : 0;
+    if (layer_state != p) make_layer(p);
     const Look L = look_now;
     for (int y = 0; y < SH; y++)
         for (int x = 0; x < W; x++) {
@@ -409,6 +421,17 @@ void draw_header(float y0, float y1, const std::string &title) {
         for (float y : {y0 + 22, y1 - 22}) diamond(x, y, 7, hex(0xd8c89a));
     text(cv, title, W / 2.0f, (y0 + y1) / 2, 46, 0xffffffff, 0, 1);
 }
+// the header as two tabs, Options and Hacks: the page shown bright and underlined in gold
+void draw_tabs(float y0, float y1) {
+    draw_header(y0, y1, "");
+    const char *names[2] = {tr("Options"), tr("Hacks")};
+    for (int i = 0; i < 2; i++) {
+        const float cx = i ? W * 0.75f - 18 : W * 0.25f + 18, cy = (y0 + y1) / 2;
+        const int w = text(cv, names[i], cx, cy - 4, 46, i == page ? 0xffffffff : 0xff8a9aa6, 0, 1);
+        if (i == page) fill(cv, cx - w / 2.0f, y1 - 30, cx + w / 2.0f, y1 - 25, 2, hex(0xe0bb5a));
+    }
+    fill(cv, W / 2.0f - 1.5f, y0 + 24, W / 2.0f + 1.5f, y1 - 24, 1, hex(0xd8c89a, 0.6f));
+}
 
 void draw_options() {
     draw_wood(0, H);
@@ -417,10 +440,10 @@ void draw_options() {
             const float dx = (x - W / 2.0f) / (W / 2.0f), dy = (y - H / 2.0f) / (H / 2.0f);
             cv.blend(x, y, hex(0x000000, 0.45f), clamp01((dx * dx + dy * dy - 0.35f) * 0.8f));
         }
-    draw_header(HD_Y0, HD_Y1, tr("Options"));
+    draw_tabs(HD_Y0, HD_Y1);
     shown_values.clear();
-    for (size_t i = 0; i < options.size(); i++) {
-        const Option &o = options[i];
+    for (size_t i = 0; i < cur().size(); i++) {
+        const Option &o = cur()[i];
         const float y0 = row_y0(i), y1 = y0 + row_h(), cy = (y0 + y1) / 2;
         const bool p = pressed == kRow + (int)i * 2 || pressed == kRow + (int)i * 2 + 1;
         tablet(cv, ROW_X0, y0, ROW_X1, y1, p);
@@ -457,9 +480,10 @@ void redraw() {  // (m)
 }
 }  // namespace
 
-void set_options(std::vector<Option> opts) {
+void set_options(std::vector<Option> opts, std::vector<Option> hacks) {
     std::lock_guard<std::mutex> lk(m);
-    options = std::move(opts);
+    lists[0] = std::move(opts);
+    lists[1] = std::move(hacks);
     dirty = true;
 }
 
@@ -471,13 +495,14 @@ bool is_open() {
 bool pad(Pad b) {
     std::lock_guard<std::mutex> lk(m);
     if (!open_now) {
-        if (b != PAD_MENU) return false;
+        if (b != PAD_MENU) return false;  // (Select: the Options page)
         todo.push_back({-3, 0});
         return true;
     }
-    const int n = (int)options.size();
+    const int n = (int)cur().size();
     switch (b) {
     case PAD_MENU: case PAD_BACK: todo.push_back({-2, 0}); break;
+    case PAD_PAGE: todo.push_back({page ? -3 : -4, 0}); break;
     case PAD_UP: case PAD_DOWN:
         if (n) focus = focus < 0 ? 0 : (focus + (b == PAD_UP ? n - 1 : 1)) % n;
         dirty = true;
@@ -500,6 +525,8 @@ bool touch(bool down, float x, float y) {
         pressed = -1;
         dirty = true;
         if (was == kOptionsBtn) todo.push_back({-1, 0});
+        else if (was == kHacksBtn) todo.push_back({-5, 0});
+        else if (was == kTab || was == kTab + 1) todo.push_back({was == kTab ? -1 : -5, 0});
         else if (was == kBack) todo.push_back({-2, 0});
         else if (was >= kRow) todo.push_back({(was - kRow) / 2, (was - kRow) % 2 ? 1 : -1});
         return true;
@@ -557,10 +584,12 @@ const uint32_t *overlay(uint64_t &version) {
     }
     for (auto [what, dir] : now) {  // (on the game's thread: the settings are changed here)
         std::lock_guard<std::mutex> lk(m);
-        if (what == -1 || what == -3) open_now = true, focus = what == -3 ? 0 : -1;
+        // -1 / -3: the Options page (-3: on its first row, from the buttons); -5 / -4: the same for Hacks
+        if (what == -1 || what == -3 || what == -4 || what == -5)
+            open_now = true, page = what == -4 || what == -5, focus = what == -3 || what == -4 ? 0 : -1, shown_values.clear();
         else if (what == -2) open_now = false;
-        else if (what >= 0 && what < (int)options.size()) {
-            auto change = options[what].change;
+        else if (what >= 0 && what < (int)cur().size()) {
+            auto change = cur()[what].change;
             focus = what;
             m.unlock();
             change(dir);
@@ -580,8 +609,8 @@ const uint32_t *overlay(uint64_t &version) {
         }
     }
     if (open_now && !dirty) {  // a value changed elsewhere (a key, the game's own menu)
-        for (size_t i = 0; i < options.size() && i < shown_values.size(); i++)
-            if (options[i].value() != shown_values[i]) dirty = true;
+        for (size_t i = 0; i < cur().size() && i < shown_values.size(); i++)
+            if (cur()[i].value() != shown_values[i]) dirty = true;
     }
     if (dirty) redraw();
     version = ver;

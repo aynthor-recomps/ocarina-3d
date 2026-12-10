@@ -104,5 +104,19 @@ void thor_options_install() {
                      g_settings.show_fps = !g_settings.show_fps;
                      settings_save();
                  }});
-    thor_panel::set_options(std::move(o));
+    // the Hacks page: what the 3DS itself never offered
+    std::vector<thor_panel::Option> h;
+    h.push_back({tr("Game speed"),
+                 [] {
+                     const int v = g_settings.speed;
+                     std::string s = std::to_string(v / 100) + (v % 100 ? "." + std::to_string(v % 100 / 10) : "") + "×";
+                     return v == 100 ? s + " (" + tr("speed|Normal") + ")" : s;
+                 },
+                 [](int d) {
+                     static const int v[] = {100, 150, 200, 250, 300};
+                     g_settings.speed = v[step(g_settings.speed, {100, 150, 200, 250, 300}, d)];
+                     settings_save();
+                 },
+                 tr("everything, music and voices included")});
+    thor_panel::set_options(std::move(o), std::move(h));
 }

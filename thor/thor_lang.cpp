@@ -18,6 +18,12 @@ const std::map<std::string, Tr> &table() {
     static const std::map<std::string, Tr> t = {
         {"Options", {{"Options", "Optionen", "Opzioni", "Opciones", "Opções"}}},
         {"Back", {{"Retour", "Zurück", "Indietro", "Volver", "Voltar"}}},
+        {"Hacks", {{"Hacks", "Hacks", "Hack", "Hacks", "Hacks"}}},
+        {"Game speed", {{"Vitesse du jeu", "Spieltempo", "Velocità di gioco", "Velocidad del juego", "Velocidade do jogo"}}},
+        {"speed|Normal", {{"normale", "normal", "normale", "normal", "normal"}}},
+        {"everything, music and voices included",
+         {{"tout, musique et voix comprises", "alles, auch Musik und Stimmen", "tutto, musica e voci comprese",
+           "todo, música y voces incluidas", "tudo, música e vozes incluídas"}}},
         {"The game is paused while the options are open.",
          {{"Le jeu est en pause pendant les options.", "Das Spiel pausiert, solange die Optionen offen sind.",
            "Il gioco è in pausa mentre le opzioni sono aperte.", "El juego está en pausa mientras las opciones están abiertas.",

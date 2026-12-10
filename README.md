@@ -35,7 +35,8 @@ You need your own copy of the game, **European version** (`.3ds`, `.cci`, `.cxi`
 - 📱 **The bottom screen at the Thor's own resolution**, sharpened, with an **Options** panel built into the game's look.
 - 🔘 **The Thor's buttons for the touch screen**: items I and II, first-person view and the Ocarina, no touching needed.
 - 🚀 **Turnip** (open Adreno driver) built in, used when the system's driver lacks something the game needs.
-- ⚙️ **Options**: graphics quality, smooth edges, top screen 16:9 or original, sharpness, camera on the right stick, volume, FPS. In the game's language (English, French, German, Italian, Spanish, Portuguese).
+- ⚙️ **Options**: graphics quality, smooth edges, top screen 16:9 or original, sharpness, camera on the right stick, volume, FPS.
+- ⏩ **Hacks**: game speed 1×, 1.5×, 2×, 2.5× or 3× (the Thor keeps up at 3×). In the game's language (English, French, German, Italian, Spanish, Portuguese).
 
 ## AYN Thor models
 
@@ -61,7 +62,7 @@ An encrypted copy also needs `boot9.bin` from your own 3DS, next to the game fil
 | L2 / R2 | Items **I** and **II** |
 | L3 | First-person view (**VIEW**) |
 | R3 | The **Ocarina** |
-| Select | **Options** (D-pad to move, A to change, B to close) |
+| Select | **Options** (D-pad to move, A to change, B to close, L1/R1 for **Hacks**) |
 | Right stick | Camera (can be turned off in Options) |
 
 ## Credits and license
