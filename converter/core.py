@@ -1,10 +1,11 @@
-"""Turns the player's own copy of The Legend of Zelda: Ocarina of Time 3D into an Android app (.apk) for the AYN Thor.
+"""Turns the player's own copy of The Legend of Zelda: Ocarina of Time 3D into an Android app (.apk) for the AYN Thor,
+or into the game installed on this computer (macOS).
 
 Everything is made on the player's own computer, from their own copy: its code is translated to C (3dsrecomp's
 recompiler) and compiled (zig), then put with the kit's runtime into the app, with the game's files. The kit (made by
 converter/make_kit.py) has none of the game. An encrypted copy is read with keys from the player's own console
 (boot9.bin, aes_keys.txt), looked for next to the copy and in Azahar's or Citra's folder; none come with this."""
-import glob, json, os, re, shutil, subprocess, sys, time
+import glob, json, os, plistlib, re, shutil, struct, subprocess, sys, time, zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -21,6 +22,8 @@ QUIET = {'creationflags': 0x08000000} if WIN else {}
 TITLES = {'0004000000033600': 'Europe'}        # the versions this port is made for (games/<title id>/profile.txt)
 OTHER = {'0004000000033500': 'USA', '0004000000033400': 'Japan', '000400000008F800': 'Korea', '000400000008F900': 'China / Taiwan'}
 NAME = 'The Legend of Zelda: Ocarina of Time 3D'
+MAC_TARGET = 'aarch64-macos.13.0'
+HERE_TARGET = 'win' if WIN else 'mac'          # the game made to be played on this computer
 GAME_FLAGS = '-O2 -w -ffp-contract=off -fno-strict-aliasing -std=gnu11'.split()
 
 
@@ -91,6 +94,11 @@ def _extract(dump, tell):
     return json.load(open(info))
 
 
+def can_install_here():
+    """the kit has what makes the game for this computer"""
+    return os.path.isdir(kit(HERE_TARGET))
+
+
 def which(dump):
     """the title id and the region of a copy, without extracting it; Problem if it is not this game"""
     info = _extract(dump, lambda *a: None)
@@ -117,15 +125,19 @@ def _recompile(tid):
     return gen
 
 
-def _compile(gen, tick):
-    """the translated code, for the Thor (64-bit ARM Android): one object per file; what is already made is kept"""
-    obj = home('obj')
+def _compile(gen, target, tick):
+    """the translated code, for the Thor (64-bit ARM Android) or this computer: one object per file; what is already
+    made is kept"""
+    obj = home('obj', target)
     os.makedirs(obj, exist_ok=True)
     z = os.path.join(os.path.dirname(zig()), 'lib')
-    cc = [zig(), 'clang', '--target=aarch64-linux-android33', '-fPIC', '-mno-outline-atomics', '-nostdinc',
-          '-isystem', os.path.join(z, 'include'), '-isystem', os.path.join(z, 'libc', 'include', 'aarch64-linux-musl'),
-          '-isystem', os.path.join(z, 'libc', 'include', 'generic-musl'), '-isystem', os.path.join(z, 'libc', 'include', 'any-linux'),
-          *GAME_FLAGS, '-I' + os.path.join(SRC, 'runtime'), '-I' + gen]
+    if target == 'android':     # (Android's C library is not zig's: the code only needs the C headers, musl's do)
+        cc = [zig(), 'clang', '--target=aarch64-linux-android33', '-fPIC', '-mno-outline-atomics', '-nostdinc',
+              '-isystem', os.path.join(z, 'include'), '-isystem', os.path.join(z, 'libc', 'include', 'aarch64-linux-musl'),
+              '-isystem', os.path.join(z, 'libc', 'include', 'generic-musl'), '-isystem', os.path.join(z, 'libc', 'include', 'any-linux')]
+    else:
+        cc = [zig(), 'cc', '-target', MAC_TARGET, '-fPIC']
+    cc += [*GAME_FLAGS, '-I' + os.path.join(SRC, 'runtime'), '-I' + gen]
     jobs = []
     for f in sorted(glob.glob(os.path.join(gen, '*.c'))):
         o = os.path.join(obj, os.path.basename(f) + '.o')
@@ -166,8 +178,89 @@ def _link(objs, out):
     _call([zig(), 'ld.lld', '@' + rsp], home())
 
 
-def convert(dump, out=None, tell=lambda text, part: None):
-    """dump: the player's copy (.3ds/.cci/.cxi/.cia, decrypted or with their keys). Returns the .apk made."""
+def _module(objs, out):
+    """macOS: the game's code as a module the kit's app loads; what it uses of the runtime is found in the app"""
+    rsp = out + '.rsp'
+    with open(rsp, 'w', encoding='utf-8') as f:
+        f.write('\n'.join('"%s"' % a for a in ['-shared', '-Wl,-undefined,dynamic_lookup', '-o', out, *objs]))
+    _call([zig(), 'cc', '-target', MAC_TARGET, '@' + rsp], home())
+
+
+def _icon(size):
+    """the game's own icon (its large one, 48x48, from the player's copy) as a PNG, size x size; None without one"""
+    try:
+        with open(os.path.join(home('game'), 'exefs', 'icon.bin'), 'rb') as f:
+            smdh = f.read()
+    except OSError:
+        return None
+    if len(smdh) < 0x24C0 + 48 * 48 * 2 or smdh[:4] != b'SMDH':
+        return None
+    px = [0] * (48 * 48)
+    for i in range(48 * 48):          # (8x8 tiles, each in Morton order: RGB565)
+        tile, t = divmod(i, 64)
+        x = (tile % 6) * 8 + (t & 1 | (t >> 1) & 2 | (t >> 2) & 4)
+        y = (tile // 6) * 8 + ((t >> 1) & 1 | (t >> 2) & 2 | (t >> 3) & 4)
+        px[y * 48 + x] = struct.unpack_from('<H', smdh, 0x24C0 + i * 2)[0]
+    rows = b''
+    for y in range(size):
+        rows += b'\0' + b''.join(bytes(((c >> 11) * 255 // 31, ((c >> 5) & 63) * 255 // 63, (c & 31) * 255 // 31, 255))
+                                 for c in (px[(y * 48 // size) * 48 + x * 48 // size] for x in range(size)))
+    chunk = lambda k, d: struct.pack('>I', len(d)) + k + d + struct.pack('>I', zlib.crc32(k + d) & 0xffffffff)
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 6, 0, 0, 0)) +
+            chunk(b'IDAT', zlib.compress(rows, 9)) + chunk(b'IEND', b''))
+
+
+def _place(src, dst):
+    """a big file of the game into the app: a second name for it when it can be (no space taken), else a copy"""
+    if os.path.lexists(dst):
+        os.remove(dst)
+    try:
+        os.link(src, dst)
+    except OSError:
+        if shutil.disk_usage(os.path.dirname(dst)).free < os.path.getsize(src) + (1 << 28):
+            raise Problem('There is not enough space: %.1f GB needed.' % (os.path.getsize(src) / 1e9 + 0.3))
+        shutil.copyfile(src, dst)
+
+
+def _mac_app(tid, module):
+    """the game in ~/Applications: the kit's app (the runtime and SDL), with the game's code and files"""
+    app = os.path.expanduser('~/Applications/Ocarina of Time 3D.app')
+    new = home('app')
+    shutil.rmtree(new, ignore_errors=True)
+    c = os.path.join(new, 'Contents')
+    shutil.copytree(kit('mac', 'app'), c, symlinks=True)
+    shutil.copy(module, os.path.join(c, 'Frameworks', tid + '.dylib'))
+    g, src = os.path.join(c, 'Resources', 'games', tid), home('game')
+    os.makedirs(os.path.join(g, 'exefs'))
+    for f in ('exheader.bin', 'code.bin', 'info.json', 'romfs.bin'):
+        _place(os.path.join(src, f), os.path.join(g, f))
+    for f in glob.glob(os.path.join(src, 'exefs', '*')):
+        shutil.copy(f, os.path.join(g, 'exefs'))
+    for f in ('profile.txt', 'pipelines.bin', 'functions.txt', 'dispatched.txt'):
+        if os.path.exists(os.path.join(SRC, 'games', tid, f)):
+            shutil.copy(os.path.join(SRC, 'games', tid, f), g)
+    png = _icon(128)
+    if png:
+        with open(os.path.join(c, 'Resources', 'icon.icns'), 'wb') as f:
+            f.write(b'icns' + struct.pack('>I', len(png) + 16) + b'ic07' + struct.pack('>I', len(png) + 8) + png)
+    with open(os.path.join(c, 'Info.plist'), 'wb') as f:
+        plistlib.dump({'CFBundleName': 'Ocarina of Time 3D', 'CFBundleDisplayName': 'Ocarina of Time 3D',
+                       'CFBundleIdentifier': 'io.github.aynthor-recomps.ocarina-3d', 'CFBundleExecutable': 'recomp',
+                       'CFBundleIconFile': 'icon', 'CFBundlePackageType': 'APPL', 'CFBundleVersion': '1',
+                       'CFBundleShortVersionString': '1.0', 'NSHighResolutionCapable': True, 'LSMinimumSystemVersion': '13.0',
+                       'LSApplicationCategoryType': 'public.app-category.games', 'GCSupportsControllerUserInteraction': True}, f)
+    _call(['/usr/bin/codesign', '--force', '--sign', '-', os.path.join(c, 'Frameworks', tid + '.dylib')], home())
+    _call(['/usr/bin/codesign', '--force', '--sign', '-', new], home())
+    os.makedirs(os.path.dirname(app), exist_ok=True)
+    if os.path.isdir(app):
+        shutil.rmtree(app)
+    shutil.move(new, app)
+    return app
+
+
+def convert(dump, target='android', out=None, tell=lambda text, part: None):
+    """dump: the player's copy (.3ds/.cci/.cxi/.cia, decrypted or with their keys); target: 'android' (an .apk for the
+    AYN Thor: out, or next to the copy) or 'mac' (the game installed in ~/Applications). Returns what was made."""
     dump = os.path.abspath(dump)
     tell('Reading the game', 0.0)
     with ThreadPoolExecutor(1) as one:       # (a minute or two without a word: the bar goes on by itself)
@@ -186,8 +279,15 @@ def convert(dump, out=None, tell=lambda text, part: None):
             t += 0.25
         gen = w.result()
     tell('Building the game', 0.4)
-    objs = _compile(gen, lambda p: tell('Building the game', 0.4 + 0.45 * p))
+    objs = _compile(gen, target, lambda p: tell('Building the game', 0.4 + 0.45 * p))
     tell('Finishing', 0.86)
+    if target == 'mac':
+        module = home('obj', 'mac', 'game.dylib')
+        _module(objs, module)
+        tell('Installing the game', 0.9)
+        app = _mac_app(tid, module)
+        tell('Done', 1.0)
+        return app
     so = home('libmain.so')
     _link(objs, so)
     if not out:
@@ -208,9 +308,9 @@ def convert(dump, out=None, tell=lambda text, part: None):
     return out
 
 
-if __name__ == '__main__':      # core.py DUMP [OUT.apk]: the same as the app, in a terminal
+if __name__ == '__main__':      # core.py DUMP android|mac [OUT.apk]: the same as the app, in a terminal
     try:
-        print(convert(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None,
+        print(convert(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None,
                       lambda t, p: print('%3d%% %s' % (p * 100, t), flush=True)))
     except Problem as e:
         sys.exit(str(e))

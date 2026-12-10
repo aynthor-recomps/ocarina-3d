@@ -1,0 +1,9 @@
+<!-- our own: the Thor's two screens in gold, an arrow into the lower one -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#16302A" android:pathData="M0,0h108v108h-108z" />
+    <path android:fillColor="#E8B83A" android:pathData="M30,26h48a4,4 0 0,1 4,4v20a4,4 0 0,1 -4,4h-48a4,4 0 0,1 -4,-4v-20a4,4 0 0,1 4,-4z" />
+    <path android:fillColor="#0C1A14" android:pathData="M31,30h46v20h-46z" />
+    <path android:fillColor="#E8B83A" android:pathData="M30,57h48a4,4 0 0,1 4,4v20a4,4 0 0,1 -4,4h-48a4,4 0 0,1 -4,-4v-20a4,4 0 0,1 4,-4z" />
+    <path android:fillColor="#0C1A14" android:pathData="M41,61h26v20h-26z" />
+    <path android:fillColor="#E8B83A" android:pathData="M50,33h8v8h6l-10,8l-10,-8h6z" />
+</vector>

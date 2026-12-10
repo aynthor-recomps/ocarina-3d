@@ -1,6 +1,7 @@
 # The converter for macOS and Windows. Nothing of the game's is in it: players convert their own copy on their own
 # computer. The kit's Android part and 3dsrecomp's tools (the same on every computer) come from the "kit" release
-# (docs/BUILD.md); this adds zig and Python for each system.
+# (docs/BUILD.md); this adds zig and Python for each system and, on macOS, the game's runtime for the Mac (3dsrecomp
+# with this port's patch, built here).
 name: Converter
 on:
   workflow_dispatch:
@@ -8,6 +9,8 @@ on:
     tags: ['v*']
 env:
   ZIG: 0.17.1
+  SDL: 3.4.22
+  RECOMP: 1649de2       # the 3dsrecomp the patch is made for
 jobs:
   app:
     strategy:
@@ -28,7 +31,31 @@ jobs:
         run: |
           gh release download kit -p android-kit.zip -R ${{ github.repository }}
           mkdir kit && (cd kit && unzip -q ../android-kit.zip)
-          python converter/make_kit.py kit zig "$(python -c 'import ziglang, os; print(os.path.dirname(ziglang.__file__))')"
+          python converter/make_kit.py kit zig "$(python -c 'import ziglang, os; print(os.path.dirname(ziglang.__file__))')" ${{ matrix.target }}
+      - name: The game's runtime (macOS)
+        if: matrix.target == 'mac'
+        run: |
+          brew install ninja >/dev/null || true
+          git clone -q https://github.com/nathsou/3dsrecomp dl/3dsrecomp && git -C dl/3dsrecomp checkout -q $RECOMP
+          git -C dl/3dsrecomp apply "$PWD/patches/3dsrecomp-thor.patch"
+          curl -sfL -o dl/sdl.dmg https://github.com/libsdl-org/SDL/releases/download/release-$SDL/SDL3-$SDL.dmg
+          hdiutil attach -quiet -nobrowse -mountpoint dl/sdl dl/sdl.dmg
+          fw="$(ls -d dl/sdl/SDL3.xcframework/macos*/SDL3.framework)" && cp -R "$fw" dl/SDL3.framework
+          # the multi-game app (it loads the game's code, made by the converter, as a module), with no game of its own
+          mkdir -p dl/3dsrecomp/generated/none && echo 'int none;' > dl/3dsrecomp/generated/none/table.c
+          cmake -G Ninja -S dl/3dsrecomp -B build/rt -DCMAKE_BUILD_TYPE=Release -DGAMES=none -DRECOMP_PORT_DIR="$PWD" \
+                -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 -DCMAKE_FRAMEWORK_PATH="$PWD/dl" \
+                -DSDL3_DIR="$PWD/dl/SDL3.framework/Resources/CMake"
+          ninja -C build/rt recomp
+          install_name_tool -add_rpath @executable_path/../Frameworks build/rt/recomp
+          strip -S build/rt/recomp
+          # the game's shaders, compiled ahead of time (without a Metal compiler: at run time, a little slower at first)
+          xcrun -f metal >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain >/dev/null 2>&1 || true
+          build/rt/recomp --emit-shaders build/sh dl/3dsrecomp/games/0004000000033600/pipelines.bin
+          sh dl/3dsrecomp/tools/build_metallib.sh build/sh build/rt/shaders.metallib || true
+          codesign --force --sign - build/rt/recomp
+          python converter/make_kit.py kit mac build/rt dl/SDL3.framework
+          otool -L build/rt/recomp | grep -i sdl
       - name: The app
         run: pyinstaller --noconfirm --distpath dist --workpath build/pyi converter/converter.spec
       - name: Does the packed app start?      # (a file that is not the game: it must say so)

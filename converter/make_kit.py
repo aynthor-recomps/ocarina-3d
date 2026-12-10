@@ -3,7 +3,10 @@
 Nothing of the game is in it.
 
   make_kit.py KIT src RECOMP                   3dsrecomp's tools (extract, recompiler), its headers, the game's profile
-  make_kit.py KIT zig ZIG_DIR                  the compiler (zig, for the computer the converter runs on)
+  make_kit.py KIT zig ZIG_DIR [mac]            the compiler (zig, for the computer the converter runs on; with mac, also
+                                               what it needs to make the game for macOS)
+  make_kit.py KIT mac BUILD [SDL3.framework]   the runtime for macOS: 3dsrecomp's app made with GAMES (it loads the
+                                               game's code as a module) in BUILD, SDL, the precompiled shaders
   make_kit.py KIT android BUILD SDL3.so        the runtime for Android, made by android/CMakeLists.txt in BUILD
                                                (ninja runtime_kit adrenotools), what links it, and the app around it
                                                (ANDROID_HOME with the NDK, JAVA_HOME)"""
@@ -33,8 +36,9 @@ def src(kit, recomp):
     copy(os.path.join(recomp, 'LICENSE'), os.path.join(out, 'LICENSE-3dsrecomp'))
 
 
-def zig(kit, d):
+def zig(kit, d, also=''):
     """without what only other systems need (zig's own libc++ too: the NDK's comes with the Android part)"""
+    keep = ('aarch64-linux-musl', 'generic-musl', 'aarch64-linux-any', 'any-linux') + (('any-darwin', 'aarch64-macos') if also == 'mac' else ())
     out = os.path.join(kit, 'zig')
     skip = {'libcxx', 'libcxxabi', 'libunwind', 'libtsan', 'docs', 'glibc', 'wasi', 'freebsd', 'netbsd', 'openbsd'}
     def ignore(path, names):
@@ -42,7 +46,7 @@ def zig(kit, d):
         if rel in ('lib', 'lib/libc'):
             return [n for n in names if n in skip]
         if rel == 'lib/libc/include':
-            return [n for n in names if not n.startswith(('aarch64-linux-musl', 'generic-musl', 'aarch64-linux-any', 'any-linux'))]
+            return [n for n in names if not n.startswith(keep)]
         return []
     for n in ('zig', 'zig.exe'):
         if os.path.exists(os.path.join(d, n)):
@@ -85,6 +89,23 @@ def android(kit, build, libsdl):
                    check=True, env=dict(os.environ, EXTRA_LIBS=os.path.join(build, 'extra-libs')))
 
 
+def mac(kit, build, framework=None):
+    """the app around the game (Contents/ of an .app): the runtime as 3dsrecomp's multi-game app (its executable
+    recomp, which loads Frameworks/<title id>.dylib), SDL, the shaders compiled ahead of time"""
+    c = os.path.join(kit, 'mac', 'app')
+    shutil.rmtree(c, ignore_errors=True)
+    copy(os.path.join(build, 'recomp'), os.path.join(c, 'MacOS', 'recomp'))
+    os.makedirs(os.path.join(c, 'Frameworks'), exist_ok=True)
+    os.makedirs(os.path.join(c, 'Resources'), exist_ok=True)
+    if framework:
+        shutil.copytree(framework, os.path.join(c, 'Frameworks', 'SDL3.framework'), symlinks=True)
+    libs = sorted(glob.glob(os.path.join(build, 'shaders*.metallib')))
+    if libs:
+        copy(libs[0], os.path.join(c, 'Resources', 'shaders.metallib'))
+    for f in ('LICENSE', 'THIRD_PARTY.md'):
+        copy(os.path.join(PORT, f), os.path.join(c, 'Resources', f))
+
+
 if __name__ == '__main__':
     kit, what = os.path.abspath(sys.argv[1]), sys.argv[2]
-    {'src': src, 'zig': zig, 'android': android}[what](kit, *sys.argv[3:])
+    {'src': src, 'zig': zig, 'android': android, 'mac': mac}[what](kit, *sys.argv[3:])

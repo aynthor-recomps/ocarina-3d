@@ -41,10 +41,16 @@ ninja -C build runtime_kit adrenotools
 python3 converter/make_kit.py kit src <3dsrecomp>
 python3 converter/make_kit.py kit zig <zig 0.17 folder>
 SDL_SOURCE=<SDL source> python3 converter/make_kit.py kit android build <sdl>/lib/libSDL3.so
-OOT_KIT=kit python3 converter/core.py GAME.3ds out.apk          # or converter/app.py, with a window
+OOT_KIT=kit python3 converter/core.py GAME.3ds android out.apk  # or mac; or converter/app.py, with a window
 ```
 
 `kit/android` and `kit/src` are the same for every computer; the release workflow
 ([converter.yml](../.github/workflows/converter.yml)) takes them from the `kit` release and adds zig and Python for
 macOS and Windows. The `.apk` is signed with a key the converter makes once on the player's computer, so a game
 converted again installs over the old one and keeps its saves.
+
+For macOS, the workflow also builds the game's runtime (3dsrecomp with [the patch](../patches/3dsrecomp-thor.patch),
+`-DGAMES=...`) and `make_kit.py kit mac <build> <SDL3.framework>` puts it in the kit; the converter then compiles the
+game's code into a module and installs `Ocarina of Time 3D.app`.
+
+The Android converter: `converter/android/build.sh kit <Python for Android prefix> <zig for aarch64 Linux> out.apk`.
