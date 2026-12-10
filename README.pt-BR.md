@@ -41,7 +41,7 @@ Você precisa da sua própria cópia do jogo, **versão europeia** (`.3ds`, `.cc
 
 | Modelo | Chip | RAM | Situação |
 |:--|:--|:--|:--|
-| **Thor Max** / **Pro** / **Thor** | Snapdragon 8 Gen 2 | 16 / 12 / 8 GB | 🟡 Feito para ele; testado num Thor virtual por enquanto |
+| **Thor Max** / **Pro** / **Thor** | Snapdragon 8 Gen 2 | 16 / 12 / 8 GB | 🟢 Testado num Thor Pro: 30 fps (a taxa do próprio jogo) em 4×, GPU abaixo de 20% de uso |
 | **Thor Lite** | Snapdragon 865 | 8 GB | 🟡 Começa em 3× a resolução em vez de 4×; ainda não testado num |
 
 O jogo escolhe a resolução sozinho (**Qualidade gráfica: Automática**) e a reduz se uma cena ficar lenta.

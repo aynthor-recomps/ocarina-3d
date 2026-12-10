@@ -43,6 +43,7 @@ public class ThorActivity extends SDLActivity implements DisplayManager.DisplayL
             android.system.Os.setenv("HOME", files.getPath(), true);
             android.system.Os.setenv("XDG_DATA_HOME", files.getPath(), true);
             gameFromApk(new File(files, "game"));
+            debugEnv(new File(files, "env.txt"));
         } catch (Exception e) { /* (the game then saves in its default place) */ }
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -57,6 +58,21 @@ public class ThorActivity extends SDLActivity implements DisplayManager.DisplayL
         android.system.Os.setenv("RECOMP_ROMFS", getApplicationInfo().sourceDir + ":" + romfs.getStartOffset() + ":" + romfs.getLength(), true);
         romfs.close();
         copyAssets("game", dir);
+    }
+    /* for finding problems on a Thor: env.txt beside the saves, KEY=VALUE lines set before the game starts
+       (ARGS=...: the game's own arguments, such as -v) */
+    private String args = "";
+    private void debugEnv(File f) {
+        if (!f.exists()) return;
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(f))) {
+            for (String l; (l = r.readLine()) != null; ) {
+                int eq = l.indexOf('=');
+                if (eq <= 0 || l.startsWith("#")) continue;
+                String k = l.substring(0, eq).trim(), v = l.substring(eq + 1).trim();
+                if (k.equals("ARGS")) args = v;
+                else android.system.Os.setenv(k, v, true);
+            }
+        } catch (Exception e) { /* (none, then) */ }
     }
     private void copyAssets(String from, File to) throws java.io.IOException {
         String[] list = getAssets().list(from);
@@ -80,7 +96,10 @@ public class ThorActivity extends SDLActivity implements DisplayManager.DisplayL
     @Override protected String[] getLibraries() { return new String[] {"SDL3", "main"}; }
     /* the game's files (exheader.bin, exefs, romfs.bin), extracted by the converter */
     @Override protected String[] getArguments() {
-        return new String[] {new File(getExternalFilesDir(null), "game").getPath()};
+        java.util.List<String> a = new java.util.ArrayList<>();
+        for (String x : args.split("\\s+")) if (!x.isEmpty()) a.add(x);
+        a.add(new File(getExternalFilesDir(null), "game").getPath());
+        return a.toArray(new String[0]);
     }
 
     /* ---- the bottom display */

@@ -13,6 +13,12 @@
 #include <sys/system_properties.h>
 #include <jni.h>
 #include <unistd.h>
+#include <dirent.h>
+#include <dlfcn.h>
+#include <signal.h>
+#include <sys/syscall.h>
+#include <unwind.h>
+#include <string>
 
 #include <algorithm>
 #include <atomic>
@@ -23,6 +29,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 #include "thor_panel.h"
@@ -342,3 +349,107 @@ __attribute__((constructor)) static void to_app_folder() {
         setvbuf(stderr, nullptr, _IONBF, 0);
     }
 }
+
+// (THOR_STATS) a file "dump" beside the saves: every thread's stack in the log, then the file is removed
+namespace {
+int dump_sig() { return SIGRTMAX - 3; }  // (the runtime samples with SIGRTMAX - 2; the game threads let both in)
+struct Trace {
+    std::atomic<int> n{-1};
+    void *pc[40];
+};
+Trace *g_trace;
+_Unwind_Reason_Code trace_one(_Unwind_Context *c, void *a) {
+    Trace *t = (Trace *)a;
+    int k = t->n.load(std::memory_order_relaxed);
+    if (k >= 40) return _URC_END_OF_STACK;
+    t->pc[k] = (void *)_Unwind_GetIP(c);
+    t->n.store(k + 1, std::memory_order_relaxed);
+    return _URC_NO_REASON;
+}
+void on_dump_sig(int) {
+    Trace *t = g_trace;
+    if (!t) return;
+    t->n.store(0);
+    _Unwind_Backtrace(trace_one, t);
+    t->n.store(t->n.load() | 0x10000);  // (done)
+}
+void dump_threads() {
+    struct sigaction sa{};
+    sa.sa_handler = on_dump_sig;
+    sa.sa_flags = SA_RESTART;
+    sigaction(dump_sig(), &sa, nullptr);
+    std::vector<int> tids;
+    if (DIR *d = opendir("/proc/self/task")) {
+        while (dirent *e = readdir(d))
+            if (e->d_name[0] != '.') tids.push_back(atoi(e->d_name));
+        closedir(d);
+    }
+    for (int tid : tids) {
+        if (tid == gettid()) continue;
+        char name[64] = "?", path[64];
+        snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+        if (FILE *f = fopen(path, "r")) {
+            if (fgets(name, sizeof name, f)) name[strcspn(name, "\n")] = 0;
+            fclose(f);
+        }
+        Trace &t = *new Trace;  // (kept: a late answer must not land in another's)
+        g_trace = &t;
+        t.n.store(-1);
+        syscall(SYS_tgkill, getpid(), tid, dump_sig());
+        for (int i = 0; i < 3000 && (t.n.load() < 0 || !(t.n.load() & 0x10000)); i++) usleep(1000);
+        g_trace = nullptr;
+        const int got = t.n.load();
+        const int n = got < 0 ? 0 : got & 0xffff;
+        fprintf(stderr, "[thor] thread %d %s:%s\n", tid, name, got < 0 ? " (no answer)" : "");
+        for (int i = 0; i < n && i < 40; i++) {
+            Dl_info di{};
+            if (dladdr(t.pc[i], &di) && di.dli_fname) {
+                const char *lib = strrchr(di.dli_fname, '/');
+                fprintf(stderr, "    %s+%lx %s\n", lib ? lib + 1 : di.dli_fname, (unsigned long)((char *)t.pc[i] - (char *)di.dli_fbase),
+                        di.dli_sname ? di.dli_sname : "");
+            } else {
+                fprintf(stderr, "    %p\n", t.pc[i]);
+            }
+        }
+    }
+    fflush(stderr);
+}
+}  // namespace
+
+// THOR_STATS=1 (env.txt): every 2 s, the process's memory mappings, threads and resident memory, for finding leaks
+namespace {
+struct StatsWatch {
+    StatsWatch() {
+        if (const char *dir = getenv("RECOMP_ANDROID_FILES")) chdir(dir);  // (test captures land beside the saves)
+        if (!getenv("THOR_STATS")) return;
+        std::thread([] {
+            for (;;) {
+                int maps = 0, threads = 0;
+                long rss = 0;
+                if (FILE *f = fopen("/proc/self/maps", "r")) {
+                    for (int c; (c = fgetc(f)) != EOF;) maps += c == '\n';
+                    fclose(f);
+                }
+                if (FILE *f = fopen("/proc/self/status", "r")) {
+                    char l[256];
+                    while (fgets(l, sizeof l, f)) {
+                        sscanf(l, "Threads: %d", &threads);
+                        sscanf(l, "VmRSS: %ld", &rss);
+                    }
+                    fclose(f);
+                }
+                fprintf(stderr, "[thor] stats: %d maps, %d threads, %ld MB\n", maps, threads, rss / 1024);
+                __android_log_print(ANDROID_LOG_INFO, "thor", "stats: %d maps, %d threads, %ld MB", maps, threads, rss / 1024);
+                if (const char *dir = getenv("RECOMP_ANDROID_FILES")) {
+                    const std::string f = std::string(dir) + "/dump";
+                    if (access(f.c_str(), F_OK) == 0) {
+                        unlink(f.c_str());
+                        dump_threads();
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::seconds(2));
+            }
+        }).detach();
+    }
+} stats_watch;
+}  // namespace

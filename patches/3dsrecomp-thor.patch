@@ -22,7 +22,7 @@ index e3235b4..c215abd 100644
  if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
    # iPhone and iPad (cmake -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos or iphonesimulator): SDL3 built as
 diff --git a/runtime/frontend.cpp b/runtime/frontend.cpp
-index 729fe9d..0511236 100644
+index 729fe9d..c6264c7 100644
 --- a/runtime/frontend.cpp
 +++ b/runtime/frontend.cpp
 @@ -33,6 +33,7 @@
@@ -229,7 +229,18 @@ index 729fe9d..0511236 100644
  void frontend_set_scale_mode(int mode) {
      if (scale_mode < 0) return;
      scale_mode = mode;
-@@ -447,6 +567,15 @@ static void update_auto_scale() {
+@@ -436,6 +556,10 @@ void frontend_quit() {
+ 
+ // window pixels per 3DS pixel
+ static float present_factor() {
++    if (thor_mode) {  // (the top screen fills the Thor's main display: its pixels over the 3DS's 400)
++        int w, h;
++        if (SDL_GetCurrentRenderOutputSize(renderer, &w, &h) && w > 0) return w / 400.0f;
++    }
+     SDL_FRect r;
+     if (!SDL_GetRenderLogicalPresentationRect(renderer, &r) || r.w <= 0) return 1;
+     return r.w / layouts[shown_layout()].w;
+@@ -447,6 +571,15 @@ static void update_auto_scale() {
      static int pending, stable, load_cap = kMaxAutoScale, hot, cool;
      static u64 frames_before;
      if (scale_mode != 0) return;
@@ -245,7 +256,7 @@ index 729fe9d..0511236 100644
      if (frame_count % 60 == 0 && !paused) {
          const float b = gpu::busy();
          const int s = gpu::scale();
-@@ -626,7 +755,17 @@ static SDL_Texture *upload_screen(SDL_Renderer *r, int screen, ScreenTex &hires,
+@@ -626,7 +759,17 @@ static SDL_Texture *upload_screen(SDL_Renderer *r, int screen, ScreenTex &hires,
      const u32 fb = f.valid ? mem::vaddr_to_paddr(f.addr_left) : 0;
      const u64 ver = !fb ? 0 : gpu::use_display_image(fb, f.stride, screen ? 320 : 400, hires.tex ? shown[screen] : 0, [&](const gpu::ScreenImage &si) {
          int pitch = si.pitch;
@@ -263,7 +274,7 @@ index 729fe9d..0511236 100644
          if (!img) return;  // (keeps the texture as it is)
          const bool on_gpu = si.copy_to && img == si.px && on_device(r);
          if (!hires.tex || si.w != hires.w || si.h != hires.h || on_gpu != (hires.image != 0)) {
-@@ -750,7 +889,7 @@ static void type_text(const std::string &s) {
+@@ -750,7 +893,7 @@ static void type_text(const std::string &s) {
  }
  
  bool frontend_typing() { return typing; }
@@ -272,7 +283,7 @@ index 729fe9d..0511236 100644
  
  // With touch controls every layout is a canvas of the window's shape with the screens in the part the controls
  // leave. The touch layout puts them one above the other unless that makes them much smaller than one screen alone
-@@ -847,6 +986,7 @@ static void place_screens() {
+@@ -847,6 +990,7 @@ static void place_screens() {
      }
      const SDL_FRect area = screen_area(l);
      auto fit = [&](int screen) {
@@ -280,7 +291,7 @@ index 729fe9d..0511236 100644
          const float sw = screen ? 320 : 400, k = std::min(area.w / sw, area.h / 240.0f);
          return SDL_FRect{area.x + (area.w - sw * k) / 2, area.y + (area.h - 240 * k) / 2, sw * k, 240 * k};
      };
-@@ -932,7 +1072,7 @@ static void store_pip(float x, float y, float h) {
+@@ -932,7 +1076,7 @@ static void store_pip(float x, float y, float h) {
  
  // the mouse moving or resizing the corner screen; true if the event was used
  static bool pip_mouse(const SDL_Event &ev) {
@@ -289,7 +300,7 @@ index 729fe9d..0511236 100644
          pip_drag = 0;
          return false;
      }
-@@ -988,7 +1128,7 @@ static bool pip_mouse(const SDL_Event &ev) {
+@@ -988,7 +1132,7 @@ static bool pip_mouse(const SDL_Event &ev) {
  // Fingers on the corner screen (touch.h): what a window point is on (0 nothing, 1 its picture of the bottom
  // screen, 2 what moves it, 3 its resize handle) ...
  static int pip_finger_at(float wx, float wy) {
@@ -298,7 +309,7 @@ index 729fe9d..0511236 100644
      float lx, ly;
      SDL_RenderCoordinatesFromWindow(renderer, wx, wy, &lx, &ly);
      auto in = [&](const SDL_FRect &q) { return q.w && lx >= q.x && lx < q.x + q.w && ly >= q.y && ly < q.y + q.h; };
-@@ -1111,6 +1251,42 @@ static bool shot_due(u64 n) {
+@@ -1111,6 +1255,42 @@ static bool shot_due(u64 n) {
      return winshot && (std::string(",") + winshot + ",").find("," + std::to_string(n) + ",") != std::string::npos;
  }
  
@@ -341,7 +352,20 @@ index 729fe9d..0511236 100644
  static void present() {
      static u32 top[400 * 240], bottom[320 * 240];
      // faster than the 3DS: draw at most every 12 ms (a display shows no more), except the frames being captured
-@@ -1132,14 +1308,40 @@ static void present() {
+@@ -1123,8 +1303,10 @@ static void present() {
+     }
+     last_drawn = t;
+     SDL_Texture *t_top = upload_screen(renderer, 0, hi_top, tex_top, top);
+-    SDL_Texture *t_bottom = window2 ? upload_screen(renderer2, 1, hi_bottom2, tex_bottom2, bottom)
+-                                    : upload_screen(renderer, 1, hi_bottom, tex_bottom, bottom);
++    // (the Thor's second display gets the bottom screen below, on its own: not drawn in this window)
++    SDL_Texture *t_bottom = thor_external ? nullptr
++                            : window2     ? upload_screen(renderer2, 1, hi_bottom2, tex_bottom2, bottom)
++                                          : upload_screen(renderer, 1, hi_bottom, tex_bottom, bottom);
+     gpu::present_images_done();
+     {
+         const double ms = std::chrono::duration<double, std::milli>(steady_clock::now() - t).count();
+@@ -1132,14 +1314,40 @@ static void present() {
          ui_times.get_max = std::max(ui_times.get_max, ms);
          ui_times.frames++;
      }
@@ -384,7 +408,7 @@ index 729fe9d..0511236 100644
          write_window_shot(renderer2, "window2");
          present_renderer(renderer2);
      }
-@@ -1149,7 +1351,7 @@ static void present() {
+@@ -1149,7 +1357,7 @@ static void present() {
      const Placement &pl = placement;
      const float f = present_factor();
      gpu::set_key_black_bottom(onescreen::active());
@@ -393,7 +417,7 @@ index 729fe9d..0511236 100644
                           pl.panel && pl.alpha > 0.5f ? pl.bottom : SDL_FRect{});
      auto draw = [&](int screen) {
          const SDL_FRect &d = screen ? pl.bottom : pl.top;
-@@ -1197,7 +1399,7 @@ static void present() {
+@@ -1197,7 +1405,7 @@ static void present() {
          }
      }
      // the HUD over the top screen: the bottom screen's information when it is out of sight (or always)
@@ -402,7 +426,7 @@ index 729fe9d..0511236 100644
      if (pl.top.w && pl.pip != 0 && (g_settings.hud == 2 || (g_settings.hud == 1 && !bottom_seen))) hud::draw(renderer, pl.top);
      onescreen::draw(renderer, t_bottom, f);
      if (touch::enabled() && !menu::is_open() && !menu::keyboard_open()) touch::draw();
-@@ -1271,6 +1473,24 @@ static void parse_script() {
+@@ -1271,6 +1479,24 @@ static void parse_script() {
              script_keys.push_back({f, SDL_SCANCODE_UNKNOWN, (SDL_EventType)0, 0, 0, 0, n.substr(5)});
              continue;
          }
@@ -427,7 +451,7 @@ index 729fe9d..0511236 100644
          if (n.rfind("TOUCH_", 0) == 0) {
              ScriptKey k{f, SDL_SCANCODE_UNKNOWN};
              const size_t at = n.find('@');
-@@ -1519,6 +1739,26 @@ static void poll_input_devices(u32 &buttons, s16 &cx, s16 &cy, bool &touch, u16
+@@ -1519,6 +1745,26 @@ static void poll_input_devices(u32 &buttons, s16 &cx, s16 &cy, bool &touch, u16
              key_tap_start = frame_count;
          }
      }
@@ -454,7 +478,7 @@ index 729fe9d..0511236 100644
      if (!touch && frame_count < hud_tap_until) {  // the HUD button (profile: "button tap x y")
          touch = true;
          tx = (u16)std::clamp(hud_tap_x, 0, 319);
-@@ -1528,9 +1768,24 @@ static void poll_input_devices(u32 &buttons, s16 &cx, s16 &cy, bool &touch, u16
+@@ -1528,9 +1774,24 @@ static void poll_input_devices(u32 &buttons, s16 &cx, s16 &cy, bool &touch, u16
          touch::poll(buttons, cx, cy, touch, tx, ty);
          return;
      }
@@ -480,7 +504,7 @@ index 729fe9d..0511236 100644
          if (lx >= 0 && lx < 320 && ly >= 0 && ly < 240) {
              touch = true;
              tx = (u16)lx;
-@@ -1548,7 +1803,7 @@ static void poll_input_devices(u32 &buttons, s16 &cx, s16 &cy, bool &touch, u16
+@@ -1548,7 +1809,7 @@ static void poll_input_devices(u32 &buttons, s16 &cx, s16 &cy, bool &touch, u16
  
  // Tab, a right stick click or the swap button: the other screen (for now, when the game's profile picks it)
  static void swap_screens() {
@@ -489,7 +513,7 @@ index 729fe9d..0511236 100644
      if (onescreen::active()) {  // one-screen play: the bottom screen's buttons are in the hub
          onescreen::toggle_hub();
          return;
-@@ -1800,6 +2055,14 @@ void frontend_run() {
+@@ -1800,6 +2061,14 @@ void frontend_run() {
                  SDL_free(ids);
                  if (!pad) touch::gamepad(false);
              }
@@ -504,7 +528,7 @@ index 729fe9d..0511236 100644
              // Select + Start: the menu, for gamepads whose Home button the system keeps (iOS)
              if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && pad && !menu::is_open() &&
                  ((ev.gbutton.button == SDL_GAMEPAD_BUTTON_START && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK)) ||
-@@ -1839,6 +2102,28 @@ void frontend_run() {
+@@ -1839,6 +2108,28 @@ void frontend_run() {
                      ev.type == SDL_EVENT_MOUSE_BUTTON_UP || ev.type == SDL_EVENT_MOUSE_WHEEL)
                      continue;
              }
@@ -533,7 +557,7 @@ index 729fe9d..0511236 100644
              if (!touch::enabled() && pip_mouse(ev)) continue;
              if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT &&
                  onescreen::overlay_open() && SDL_GetWindowFromID(ev.button.windowID) == window) {
-@@ -1858,11 +2143,14 @@ void frontend_run() {
+@@ -1858,11 +2149,19 @@ void frontend_run() {
              }
          }
          if (touch::take_menu()) menu::toggle();
@@ -546,10 +570,15 @@ index 729fe9d..0511236 100644
          if (menu::is_open() && !paused) touch::reset();  // (fingers lifted while it is open are not seen)
 -        paused = menu::is_open();
 +        paused = menu::is_open() || thor_panel_open();
++        if (static bool was = false; paused != was) {
++            was = paused;
++            LOG("[thor] %s (menu %d, keyboard %d, panel %d)\n", paused ? "paused" : "running", menu::is_open(),
++                menu::keyboard_open(), thor_panel_open());
++        }
          if (in_background) {  // (iOS) until the app is back on screen
              std::this_thread::sleep_for(milliseconds(50));
              next_vblank = steady_clock::now();
-@@ -1903,6 +2191,9 @@ void frontend_run() {
+@@ -1903,6 +2202,9 @@ void frontend_run() {
                  if (typing) SDL_StartTextInput(window);
                  else if (!menu::keyboard_open()) SDL_StopTextInput(window);
              }
@@ -615,6 +644,65 @@ index 06172f8..5990f47 100644
      memcpy(j.b, g.vs.b, sizeof(j.b));
      memcpy(j.iu, g.vs.i, sizeof(j.iu));
      memcpy(j.defaults, g.default_attr, sizeof(j.defaults));
+diff --git a/runtime/gpu/vulkan.cpp b/runtime/gpu/vulkan.cpp
+index f02f23e..43056a2 100644
+--- a/runtime/gpu/vulkan.cpp
++++ b/runtime/gpu/vulkan.cpp
+@@ -67,6 +67,9 @@ VkQueue sdl_queue = VK_NULL_HANDLE;
+ std::mutex &queue_mtx = *new std::mutex;
+ VmaAllocator vma;
+ VkPhysicalDeviceProperties props;
++// vertex programs as GPU kernels (else the CPU shades them): not on Adreno, where a kernel takes ~30 s of a core to
++// compile and then runs a frame in ~0.9 s (Thor, 8 Gen 2); GPU_VS_KERNELS=0/1 decides
++bool vs_gpu = true;
+ PFN_vkCmdPushDescriptorSetKHR vkPushDescriptors;
+ VkFormat depth_format = VK_FORMAT_D32_SFLOAT_S8_UINT;
+ bool has_stencil_export = false, has_local_read = false, has_logic_op = false;
+@@ -1460,7 +1463,10 @@ void pipelines_init() {
+     const std::string dir = g_save_base + "/shadercache";
+     std::error_code ec;
+     std::filesystem::create_directories(dir, ec);
+-    vs_kernels_init();
++    if (const char *e = getenv("GPU_VS_KERNELS")) vs_gpu = atoi(e) != 0;
++    else vs_gpu = props.vendorID != 0x5143;  // (Qualcomm)
++    if (vs_gpu) vs_kernels_init();
++    else LOG("gpu vulkan: vertex programs shaded on the CPU\n");
+     // the driver's compiled pipelines from earlier runs
+     {
+         pcache_path = dir + "/" + tid + ".vkpc";
+@@ -1866,8 +1872,22 @@ bool has_ext(const std::vector<VkExtensionProperties> &exts, const char *name) {
+     return false;
+ }
+ 
++// 16x16 work groups as 256 in a row, the 2-D position worked out here: Qualcomm's Adreno driver (0676.53, Thor)
++// runs local_size_y = 16 kernels as if it were 1, so only every 16th row was written
++std::string flat_groups(const char *src) {
++    std::string g = src;
++    const std::string grid = "layout(local_size_x = 16, local_size_y = 16) in;";
++    const size_t at = g.find(grid);
++    if (at == std::string::npos) return g;
++    for (size_t i; (i = g.find("gl_GlobalInvocationID")) != std::string::npos;) g.replace(i, 21, "thor_gid()");
++    g.replace(at, grid.size(), "layout(local_size_x = 256) in;\n"
++              "uvec3 thor_gid() { return uvec3(gl_WorkGroupID.x * 16u + (gl_LocalInvocationIndex & 15u),\n"
++              "                               gl_WorkGroupID.y * 16u + (gl_LocalInvocationIndex >> 4), gl_WorkGroupID.z); }");
++    return g;
++}
++
+ VkPipeline make_kernel(const char *src, const char *name, VkPipelineLayout layout = VK_NULL_HANDLE) {
+-    VkShaderModule m = make_module(compile_glsl(src, shaderc_compute_shader, name));
++    VkShaderModule m = make_module(compile_glsl(flat_groups(src), shaderc_compute_shader, name));
+     if (!m) return VK_NULL_HANDLE;
+     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+@@ -2325,7 +2345,7 @@ VkPipeline build_vs_pipeline(const VsBlob &v) {
+ }  // namespace
+ 
+ const void *vk_vs_kernel(const ShaderProgram *p, u32 entry, const ShaderSetup &s) {
+-    if (!active) return nullptr;
++    if (!active || !vs_gpu) return nullptr;
+     std::lock_guard<std::recursive_mutex> lk(vk_mtx);
+     const u64 ph = shader_program_hash(p);
+     const VsSpec sp = vs_spec(p, s);
 diff --git a/runtime/main.cpp b/runtime/main.cpp
 index aff632d..6ee8132 100644
 --- a/runtime/main.cpp
@@ -640,6 +728,19 @@ index 186026d..7f2682f 100644
  int frontend_current_scale();            // the internal resolution in use (0 without Metal)
  [[noreturn]] void frontend_restart();
  [[noreturn]] void frontend_choose_game();  // back to the game list (a multi-game app)
+diff --git a/runtime/onescreen.cpp b/runtime/onescreen.cpp
+index f3d6fab..f773d8b 100644
+--- a/runtime/onescreen.cpp
++++ b/runtime/onescreen.cpp
+@@ -1001,7 +1001,7 @@ void rounded_rect(SDL_Renderer *r, SDL_Texture *t, const SDL_FRect &d, float rad
+ }
+ 
+ void draw(SDL_Renderer *r, SDL_Texture *bottom, float px) {
+-    if (!on) return;
++    if (!on || !bottom) return;
+     const float k = top_r.w / 400;
+     const SDL_Color ink{70, 52, 34, 255}, white{255, 255, 255, 255};
+     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
 diff --git a/runtime/services/fs.cpp b/runtime/services/fs.cpp
 index 709be73..5d3b792 100644
 --- a/runtime/services/fs.cpp
