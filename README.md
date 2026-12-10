@@ -25,7 +25,7 @@
 |:--|:--|:--|
 | **AYN Thor** (Android) | [Ocarina3D-Converter-Android.apk](https://github.com/aynthor-recomps/ocarina-3d/releases/latest/download/Ocarina3D-Converter-Android.apk) | The game, installed on the Thor itself |
 | **Mac** (Apple silicon, macOS 13+) | [Ocarina3D-Converter-macOS.zip](https://github.com/aynthor-recomps/ocarina-3d/releases/latest/download/Ocarina3D-Converter-macOS.zip) | The game **to play on the Mac**, or the `.apk` for the Thor |
-| **Windows** 10 or 11 (64-bit) | [Ocarina3D-Converter-Windows.zip](https://github.com/aynthor-recomps/ocarina-3d/releases/latest/download/Ocarina3D-Converter-Windows.zip) | The `.apk` for the Thor (playing on Windows: coming next) |
+| **Windows** 10 or 11 (64-bit) | [Ocarina3D-Converter-Windows.zip](https://github.com/aynthor-recomps/ocarina-3d/releases/latest/download/Ocarina3D-Converter-Windows.zip) | The `.apk` for the Thor |
 
 You need your own copy of the game, **European version** (`.3ds`, `.cci`, `.cxi` or `.cia`). The converter makes the game from it, on your own device. **No game files are included.**
 

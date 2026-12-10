@@ -195,6 +195,7 @@ public class MainActivity extends Activity {
             ProcessBuilder p = new ProcessBuilder(bin + "/libpy.so", kit + "/converter/app.py", "convert", game.getPath(), "android", out.getPath());
             Map<String, String> e = p.environment();
             e.put("LD_LIBRARY_PATH", bin);
+            e.put("LIBCRYPTO", bin + "/libcrypto_python.so");
             e.put("PYTHONHOME", kit + "/python");
             e.put("OOT_KIT", kit.getPath());
             e.put("OOT_WORK", getFilesDir() + "/work");

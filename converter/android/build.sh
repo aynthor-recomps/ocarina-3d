@@ -17,6 +17,7 @@ cp -R "$py/lib/$ver" $k/python/lib/
  rm -f lib-dynload/_ssl* lib-dynload/_hashlib* lib-dynload/_sqlite3* lib-dynload/_test* lib-dynload/_ctypes_test* lib-dynload/xx*)
 (cd $k && zip -qr9 $out/apk/assets/kit.zip .)
 cp "$py/lib/lib$ver.so" $lib/
+cp "$py/lib/libcrypto_python.so" $lib/      # (AES, for reading the game: tools/ctrcrypto.py)
 cp "$zig/zig" $lib/libzig.so
 "$ndk"/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android28-clang -O2 -I "$py/include/$ver" converter/android/py.c -o $lib/libpy.so -L "$py/lib" -l$ver
 "$JAVA_HOME/bin/javac" -nowarn --release 11 -cp "$jar" -d $out/classes $(find converter/android/src -name '*.java')
