@@ -1,0 +1,747 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index e3235b4..c215abd 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -116,6 +116,18 @@ else()
+   target_compile_definitions(${APP} PRIVATE RECOMP_GAME="${GAME}")
+ endif()
+ target_include_directories(${APP} PRIVATE runtime)
++# a port's own sources on top of the runtime (its folder: RECOMP_PORT_DIR, e.g. the Thor's bottom display panel)
++set(RECOMP_PORT_DIR "" CACHE PATH "a port's folder with thor/*.cpp (and .mm on Apple)")
++if(RECOMP_PORT_DIR)
++  file(GLOB PORT_SRC CONFIGURE_DEPENDS ${RECOMP_PORT_DIR}/thor/*.cpp)
++  if(APPLE)
++    file(GLOB PORT_MM CONFIGURE_DEPENDS ${RECOMP_PORT_DIR}/thor/*.mm)
++    list(APPEND PORT_SRC ${PORT_MM})
++  endif()
++  target_sources(${APP} PRIVATE ${PORT_SRC})
++  target_include_directories(${APP} PRIVATE ${RECOMP_PORT_DIR}/thor)
++  target_compile_definitions(${APP} PRIVATE RECOMP_THOR_PANEL)
++endif()
+ target_compile_options(${APP} PRIVATE -O2 -g -Wall -Wno-unused-function -Wno-unused-variable)
+ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+   # iPhone and iPad (cmake -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos or iphonesimulator): SDL3 built as
+diff --git a/runtime/frontend.cpp b/runtime/frontend.cpp
+index 729fe9d..0511236 100644
+--- a/runtime/frontend.cpp
++++ b/runtime/frontend.cpp
+@@ -33,6 +33,7 @@
+ #include "services/services.h"
+ #include "settings.h"
+ #include "stacks.h"
++#include "text.h"
+ #include "touch.h"
+ #include "uiview.h"
+ 
+@@ -89,6 +90,92 @@ static int swapped_layout(int l) {
+ // its own display; the main window then shows the top screen only
+ static SDL_Window *window2;
+ static SDL_Renderer *renderer2;
++// AYN Thor (RECOMP_THOR=1): one window per screen, shaped as the Thor's two displays. The top one is 1920x1080:
++// the 3DS's top screen fills its height (1800x1080, 4.5 times its size) with 60 pixels on each side; the bottom
++// one is 1240x1080: the bottom screen fills its width (1240x930) at the top, and our own strip takes the 150
++// pixels below. With thor_wide (the default) the top screen fills the whole 16:9 display instead: its 3D cameras
++// see wider (gpu_set_wide), and the picture is stretched to the display's shape (2D, 6.7% wider).
++static bool thor_mode;
++#ifdef __ANDROID__
++#define TARGET_OS_ANDROID_THOR 1  // (the windows are the displays themselves)
++#else
++#define TARGET_OS_ANDROID_THOR 0
++#endif
++constexpr int kThorTopW = 1920, kThorTopH = 1080, kThorBotW = 1240, kThorBotH = 1080, kThorBotPicH = 930;
++constexpr float kThorBotK = kThorBotW / 320.0f;  // 3.875: bottom screen pixels to window pixels
++static SDL_FRect thor_menu_button() { return {kThorBotW - 300.0f, kThorBotPicH + 25.0f, 270.0f, 100.0f}; }
++// a window of the given shape, as large as fits the display it is on (the real Thor: exactly its size)
++#ifdef __ANDROID__
++// Android (runtime-android/thor_android.cpp): the bottom display is not an SDL window but a Presentation's surface
++#include "thor_android.h"
++static bool thor_external;  // the bottom screen goes to the Thor's second display
++#else
++static constexpr bool thor_external = false;
++#endif
++// the bottom screen is shown apart from the main window (its own window, or the Thor's bottom display)
++static bool bottom_apart() { return window2 || thor_external; }
++#ifdef RECOMP_THOR_PANEL
++// the port's own part of the bottom display (ports/ocarina-3d/thor): the strip under the picture and its options
++#include "thor_panel.h"
++#include "thor_sharpen.h"
++void thor_options_install();
++bool thor_pad_touch(unsigned held, int &x, int &y);  // (thor_controls.cpp)
++static bool thor_panel_open() { return thor_mode && thor_panel::is_open(); }
++// the game's buttons held when the panel took a button: kept from the game until they are let go (the B that
++// closes the options must not swing the sword)
++static std::atomic<bool> thor_swallow_arm;
++// a gamepad button for the panel (Select, and the d-pad, A and B while it is open). True: it took the button
++static bool thor_pad_button(int b) {
++    using namespace thor_panel;
++    Pad p;
++    switch (b) {
++    case SDL_GAMEPAD_BUTTON_BACK: p = PAD_MENU; break;
++    case SDL_GAMEPAD_BUTTON_DPAD_UP: p = PAD_UP; break;
++    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: p = PAD_DOWN; break;
++    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: p = PAD_LEFT; break;
++    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: p = PAD_RIGHT; break;
++    case SDL_GAMEPAD_BUTTON_EAST: p = PAD_OK; break;
++    case SDL_GAMEPAD_BUTTON_SOUTH: p = PAD_BACK; break;
++    default: return thor_panel::is_open();  // (the others do nothing while it is open)
++    }
++    if (!thor_panel::pad(p)) return false;
++    thor_swallow_arm = true;
++    return true;
++}
++// RECOMP_INPUT (for tests) "frame:PANEL@x/y": a tap on the bottom display at (x, y) of its 1240x1080;
++// "frame:PAD_<button>": a gamepad button pressed (UP DOWN LEFT RIGHT A B SELECT, for the panel; L2 R2 L3 R3 held
++// for the duration given)
++struct PanelTap {
++    u64 frame;
++    float x, y;
++    int pad = -1, dur = 0;
++};
++static std::vector<PanelTap> panel_taps;
++static unsigned script_pad_held;  // L2 1, R2 2, L3 4, R3 8, from the script this frame
++static void panel_script(u64 n) {
++    script_pad_held = 0;
++    for (const PanelTap &t : panel_taps) {
++        if (t.pad >= 100) {
++            if (n >= t.frame && n < t.frame + t.dur) script_pad_held |= 1u << (t.pad - 100);
++        } else if (t.pad >= 0) {
++            if (n == t.frame) thor_pad_button(t.pad);
++        } else {
++            if (n == t.frame) thor_panel::touch(true, t.x, t.y);
++            if (n == t.frame + 2) thor_panel::touch(false, t.x, t.y);
++        }
++    }
++}
++#else
++static bool thor_panel_open() { return false; }
++#endif
++static void thor_fit(SDL_Window *w, int ww, int wh) {
++    SDL_Rect usable;
++    float k = 1;
++    if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(w), &usable))
++        k = std::min({1.0f, usable.w * 0.95f / ww, usable.h * 0.95f / wh});
++    SDL_SetWindowSize(w, (int)(ww * k), (int)(wh * k));
++    LOG("frontend: Thor window %dx%d (%.0f%% of the Thor's size, to fit this display)\n", (int)(ww * k), (int)(wh * k), k * 100);
++}
+ 
+ // Renderers made on the GPU backend's own Vulkan device (gpu::present_device), and SDL's Metal renderer with the
+ // Metal backend: the screens' images go to them on the GPU (no read-back). Elsewhere (the software renderer, no
+@@ -214,19 +301,26 @@ static u64 shown_ver[2];  // display image versions already uploaded (per screen
+ // the bottom screen's picture: how much of it the game drew (alpha of its render target, sampled on a grid);
+ // with its background hidden by the profile ("set"), what is left floats over the top screen
+ static float bottom_cover = 1, bottom_opaque = 1;  // fractions of samples with alpha > 1/8, > 15/16
+-static int shown_layout() { return window2 ? 1 : layout; }
++static int shown_layout() { return bottom_apart() ? 1 : layout; }
+ // Metal internal resolution: 0 auto (from the window size), 1-4 fixed; F3 cycles; -1 without Metal
+ static int scale_mode = -1;
+ constexpr int kMaxAutoScale = 4;
+ 
++namespace gpu { void gpu_set_wide(float k); }  // (gpu/vertex.cpp)
+ static void apply_layout() {
++    if (thor_mode) {  // (the top display: 16:9 whole, or the 3DS's shape)
++        const bool wide = g_settings.thor_wide;
++        layouts[1].w = wide ? kThorTopW : 400, layouts[1].h = wide ? kThorTopH : 240;
++        layouts[1].top = {0, 0, (float)layouts[1].w, (float)layouts[1].h};
++        gpu::gpu_set_wide(wide ? (16.0f / 9) / (5.0f / 3) : 1);
++    }
+     const ScreenLayout &l = layouts[shown_layout()];
+     SDL_SetRenderLogicalPresentation(renderer, l.w, l.h, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+ }
+ // reshape a normal window from one layout to another, keeping the screens their size on the display
+ static void reshape(int from, int to) {
+-    if (from == to || touch::enabled() || (SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED)))
+-        return;  // (the touch layouts are window-shaped)
++    if (from == to || touch::enabled() || thor_mode || (SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED)))
++        return;  // (the touch layouts are window-shaped; the Thor's windows are its displays' shapes)
+     int ww, wh;
+     SDL_GetWindowSize(window, &ww, &wh);
+     float k = std::min((float)ww / layouts[from].w, (float)wh / layouts[from].h);
+@@ -313,6 +407,16 @@ void frontend_init() {
+         SDL_free(ids);
+     }
+     if (const char *s = getenv("RECOMP_SCALE")) scale = atoi(s);
++    thor_mode = getenv("RECOMP_THOR") != nullptr;
++#ifdef RECOMP_THOR_PANEL
++#endif
++    if (thor_mode) {
++        g_settings.split = true;  // one window per display
++        g_settings.layout = 1;    // the main window: the top screen alone
++#ifdef __ANDROID__
++        g_settings.fullscreen = true;  // (the whole display: no status bar over the game)
++#endif
++    }
+     layout = std::clamp(g_settings.layout, 0, frontend_layout_count() - 1);
+     if (getenv("RECOMP_TOUCH")) layout = kTouchLayout;  // (trying the touch controls on a Mac)
+     init_present();
+@@ -323,6 +427,7 @@ void frontend_init() {
+                                   (present_on ? SDL_WINDOW_VULKAN : 0));
+     if (!window) FATAL("SDL_CreateWindow: %s\n", SDL_GetError());
+     restore_geometry(window, g_settings.geom);
++    if (thor_mode && !TARGET_OS_ANDROID_THOR) thor_fit(window, kThorTopW, kThorTopH);
+     renderer = make_renderer(window);
+     if (!renderer) FATAL("SDL_CreateRenderer: %s\n", SDL_GetError());
+     SDL_SetRenderVSync(renderer, 0);
+@@ -347,6 +452,9 @@ void frontend_init() {
+     touch::set_pip_hooks(pip_finger_at, pip_finger_gesture);
+     if (g_settings.split) frontend_set_split(true);
+     profile::load();
++#ifdef RECOMP_THOR_PANEL
++    if (thor_mode) thor_options_install();  // (after the profile: its camera options need it)
++#endif
+     stacks::init();
+ }
+ 
+@@ -360,6 +468,13 @@ void frontend_set_layout(int l) {
+     reshape(from, shown_layout());
+ }
+ void frontend_set_split(bool on) {
++#ifdef __ANDROID__
++    if (thor_mode) {  // (the Thor's bottom display, whatever the setting)
++        thor_external = true;
++        apply_layout();
++        return;
++    }
++#endif
+     if (on == (window2 != nullptr)) return;
+     const int from = shown_layout();
+     if (on) {
+@@ -375,10 +490,14 @@ void frontend_set_split(bool on) {
+         }
+         renderer2 = make_renderer(window2);
+         SDL_SetRenderVSync(renderer2, vsync);
+-        SDL_SetRenderLogicalPresentation(renderer2, 320, 240, SDL_LOGICAL_PRESENTATION_LETTERBOX);
++        if (thor_mode)
++            SDL_SetRenderLogicalPresentation(renderer2, kThorBotW, kThorBotH, SDL_LOGICAL_PRESENTATION_LETTERBOX);
++        else
++            SDL_SetRenderLogicalPresentation(renderer2, 320, 240, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+         tex_bottom2 = SDL_CreateTexture(renderer2, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, 320, 240);
+         SDL_SetWindowPosition(window2, x + ww + 16, y);  // beside the main window, unless a saved place exists
+         restore_geometry(window2, g_settings.geom2);
++        if (thor_mode) thor_fit(window2, kThorBotW, kThorBotH);
+         if (g_settings.fullscreen2) SDL_SetWindowFullscreen(window2, true);
+     } else {
+         store_geometry(window2);
+@@ -395,6 +514,7 @@ void frontend_set_split(bool on) {
+     SDL_RaiseWindow(window);
+ }
+ void frontend_set_fullscreen(bool on) { SDL_SetWindowFullscreen(window, on); }
++void frontend_set_thor_wide() { apply_layout(); }
+ void frontend_set_scale_mode(int mode) {
+     if (scale_mode < 0) return;
+     scale_mode = mode;
+@@ -447,6 +567,15 @@ static void update_auto_scale() {
+     static int pending, stable, load_cap = kMaxAutoScale, hot, cool;
+     static u64 frames_before;
+     if (scale_mode != 0) return;
++#ifdef __ANDROID__
++    static bool model_known;
++    if (thor_mode && !model_known) {  // (the AYN Thor: where it starts, by model; it still goes up when there is room)
++        model_known = true;
++        load_cap = thor_android::auto_scale_start();
++        LOG("frontend: %s, automatic resolution starts at %dx\n", *thor_android::model() ? thor_android::model() : "not a Thor",
++            load_cap);
++    }
++#endif
+     if (frame_count % 60 == 0 && !paused) {
+         const float b = gpu::busy();
+         const int s = gpu::scale();
+@@ -626,7 +755,17 @@ static SDL_Texture *upload_screen(SDL_Renderer *r, int screen, ScreenTex &hires,
+     const u32 fb = f.valid ? mem::vaddr_to_paddr(f.addr_left) : 0;
+     const u64 ver = !fb ? 0 : gpu::use_display_image(fb, f.stride, screen ? 320 : 400, hires.tex ? shown[screen] : 0, [&](const gpu::ScreenImage &si) {
+         int pitch = si.pitch;
++#ifdef RECOMP_THOR_PANEL
++        if (screen == 1 && thor_mode && si.px) thor_panel::look(si.px, si.w, si.h, si.pitch);  // (the strip follows it)
++#endif
+         const u32 *img = screen == 1 ? bottom_stats(si.px, si.w, si.h, pitch) : si.px;
++#ifdef RECOMP_THOR_PANEL
++        static std::vector<u32> sharp;  // (the Thor's bottom display: sharpened, as the Android build does on the GPU)
++        if (screen == 1 && thor_mode && img) {
++            const u32 *s = thor_sharpen_cpu(img, si.w, si.h, pitch, sharp);
++            if (s != img) img = s, pitch = si.w;
++        }
++#endif
+         if (!img) return;  // (keeps the texture as it is)
+         const bool on_gpu = si.copy_to && img == si.px && on_device(r);
+         if (!hires.tex || si.w != hires.w || si.h != hires.h || on_gpu != (hires.image != 0)) {
+@@ -750,7 +889,7 @@ static void type_text(const std::string &s) {
+ }
+ 
+ bool frontend_typing() { return typing; }
+-static bool single_layout() { return !window2 && (layout == 1 || layout == 4 || (layout == kTouchLayout && touch_single)); }
++static bool single_layout() { return !bottom_apart() && (layout == 1 || layout == 4 || (layout == kTouchLayout && touch_single)); }
+ 
+ // With touch controls every layout is a canvas of the window's shape with the screens in the part the controls
+ // leave. The touch layout puts them one above the other unless that makes them much smaller than one screen alone
+@@ -847,6 +986,7 @@ static void place_screens() {
+     }
+     const SDL_FRect area = screen_area(l);
+     auto fit = [&](int screen) {
++        if (!screen && thor_mode && g_settings.thor_wide) return area;  // (stretched to the 16:9 display)
+         const float sw = screen ? 320 : 400, k = std::min(area.w / sw, area.h / 240.0f);
+         return SDL_FRect{area.x + (area.w - sw * k) / 2, area.y + (area.h - 240 * k) / 2, sw * k, 240 * k};
+     };
+@@ -932,7 +1072,7 @@ static void store_pip(float x, float y, float h) {
+ 
+ // the mouse moving or resizing the corner screen; true if the event was used
+ static bool pip_mouse(const SDL_Event &ev) {
+-    if (window2 || placement.pip < 0) {
++    if (bottom_apart() || placement.pip < 0) {
+         pip_drag = 0;
+         return false;
+     }
+@@ -988,7 +1128,7 @@ static bool pip_mouse(const SDL_Event &ev) {
+ // Fingers on the corner screen (touch.h): what a window point is on (0 nothing, 1 its picture of the bottom
+ // screen, 2 what moves it, 3 its resize handle) ...
+ static int pip_finger_at(float wx, float wy) {
+-    if (window2 || placement.pip < 0 || placement.alpha <= 0.5f) return 0;
++    if (bottom_apart() || placement.pip < 0 || placement.alpha <= 0.5f) return 0;
+     float lx, ly;
+     SDL_RenderCoordinatesFromWindow(renderer, wx, wy, &lx, &ly);
+     auto in = [&](const SDL_FRect &q) { return q.w && lx >= q.x && lx < q.x + q.w && ly >= q.y && ly < q.y + q.h; };
+@@ -1111,6 +1251,42 @@ static bool shot_due(u64 n) {
+     return winshot && (std::string(",") + winshot + ",").find("," + std::to_string(n) + ",") != std::string::npos;
+ }
+ 
++// the Thor's strip under the bottom screen: our own buttons (for now the menu)
++static void thor_draw_strip() {
++#ifdef RECOMP_THOR_PANEL
++    static SDL_Texture *ov;
++    static u64 ov_ver;
++    u64 v = 0;
++    const u32 *px = thor_panel::overlay(v);
++    if (!ov) {
++        ov = SDL_CreateTexture(renderer2, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, kThorBotW, kThorBotH);
++        SDL_SetTextureBlendMode(ov, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
++        SDL_SetTextureScaleMode(ov, SDL_SCALEMODE_LINEAR);
++    }
++    if (ov && v != ov_ver) {
++        SDL_UpdateTexture(ov, nullptr, px, kThorBotW * 4);
++        ov_ver = v;
++    }
++    if (ov) {
++        const SDL_FRect all{0, 0, (float)kThorBotW, (float)kThorBotH};
++        SDL_RenderTexture(renderer2, ov, nullptr, &all);
++    }
++    return;
++#endif
++    SDL_SetRenderDrawColor(renderer2, 24, 22, 20, 255);
++    const SDL_FRect strip{0, (float)kThorBotPicH, (float)kThorBotW, (float)(kThorBotH - kThorBotPicH)};
++    SDL_RenderFillRect(renderer2, &strip);
++    const SDL_FRect b = thor_menu_button();
++    SDL_SetRenderDrawColor(renderer2, 70, 64, 56, 255);
++    SDL_RenderFillRect(renderer2, &b);
++    static text::Texture label;
++    if (!label.tex) label = text::render(renderer2, "Menu", 44, SDL_Color{240, 232, 214, 255}, true);
++    if (label.tex) {
++        const SDL_FRect d{b.x + (b.w - label.w) / 2, b.y + (b.h - label.h) / 2, (float)label.w, (float)label.h};
++        SDL_RenderTexture(renderer2, label.tex, nullptr, &d);
++    }
++}
++
+ static void present() {
+     static u32 top[400 * 240], bottom[320 * 240];
+     // faster than the 3DS: draw at most every 12 ms (a display shows no more), except the frames being captured
+@@ -1132,14 +1308,40 @@ static void present() {
+         ui_times.get_max = std::max(ui_times.get_max, ms);
+         ui_times.frames++;
+     }
++#ifdef __ANDROID__
++    if (thor_external) {  // the bottom screen's picture, when it changed, to the Thor's second display
++        static u64 bottom_ver;
++        kernel::FramebufferInfo f = kernel::gsp_framebuffer(1);
++        const u32 fb = f.valid ? mem::vaddr_to_paddr(f.addr_left) : 0;
++        if (fb) {
++            const u64 v = gpu::use_display_image(fb, f.stride, 320, bottom_ver, [&](const gpu::ScreenImage &si) {
++                if (si.px) thor_android::bottom_image(si.px, si.w, si.h, si.pitch);
++            });
++            if (v) {
++                bottom_ver = v;
++            } else {  // (no GPU backend: the framebuffer itself, every frame)
++                static u32 px[320 * 240];
++                convert_fb(f, 320, px);
++                thor_android::bottom_image(px, 320, 240, 320);
++            }
++        }
++        thor_android::bottom_present();
++    }
++#endif
+     if (window2) {
+         SDL_SetRenderDrawColor(renderer2, 0, 0, 0, 255);
+         SDL_RenderClear(renderer2);
+         SDL_FRect r, full{0, 0, 320, 240};
+         SDL_GetRenderLogicalPresentationRect(renderer2, &r);
+-        set_filter(t_bottom, r.w > 0 ? r.w : 320, t_bottom->w);
++        float px = r.w > 0 ? r.w / 320 : 1;  // window pixels per bottom screen pixel
++        if (thor_mode) {
++            full = {0, 0, (float)kThorBotW, (float)kThorBotPicH};
++            px = r.w > 0 ? r.w / kThorBotW * kThorBotK : kThorBotK;
++        }
++        set_filter(t_bottom, px * 320, t_bottom->w);
+         SDL_RenderTexture(renderer2, t_bottom, nullptr, &full);
+-        stacks::draw(renderer2, full, r.w > 0 ? r.w / 320 : 1, 1);
++        stacks::draw(renderer2, full, px, 1);
++        if (thor_mode) thor_draw_strip();
+         write_window_shot(renderer2, "window2");
+         present_renderer(renderer2);
+     }
+@@ -1149,7 +1351,7 @@ static void present() {
+     const Placement &pl = placement;
+     const float f = present_factor();
+     gpu::set_key_black_bottom(onescreen::active());
+-    onescreen::set_state(single_layout() && profile::onescreen() && !window2, pl.top,
++    onescreen::set_state(single_layout() && profile::onescreen() && !bottom_apart(), pl.top,
+                          pl.panel && pl.alpha > 0.5f ? pl.bottom : SDL_FRect{});
+     auto draw = [&](int screen) {
+         const SDL_FRect &d = screen ? pl.bottom : pl.top;
+@@ -1197,7 +1399,7 @@ static void present() {
+         }
+     }
+     // the HUD over the top screen: the bottom screen's information when it is out of sight (or always)
+-    const bool bottom_seen = window2 || (pl.bottom.w && (pl.pip != 1 || pl.alpha > 0.5f));
++    const bool bottom_seen = bottom_apart() || (pl.bottom.w && (pl.pip != 1 || pl.alpha > 0.5f));
+     if (pl.top.w && pl.pip != 0 && (g_settings.hud == 2 || (g_settings.hud == 1 && !bottom_seen))) hud::draw(renderer, pl.top);
+     onescreen::draw(renderer, t_bottom, f);
+     if (touch::enabled() && !menu::is_open() && !menu::keyboard_open()) touch::draw();
+@@ -1271,6 +1473,24 @@ static void parse_script() {
+             script_keys.push_back({f, SDL_SCANCODE_UNKNOWN, (SDL_EventType)0, 0, 0, 0, n.substr(5)});
+             continue;
+         }
++#ifdef RECOMP_THOR_PANEL
++        if (n.rfind("PANEL@", 0) == 0) {
++            PanelTap t{f, 0, 0};
++            sscanf(n.c_str() + 6, "%f/%f", &t.x, &t.y);
++            panel_taps.push_back(t);
++            continue;
++        }
++        if (n.rfind("PAD_", 0) == 0) {
++            static const std::pair<const char *, int> names[] = {
++                {"UP", SDL_GAMEPAD_BUTTON_DPAD_UP}, {"DOWN", SDL_GAMEPAD_BUTTON_DPAD_DOWN},
++                {"LEFT", SDL_GAMEPAD_BUTTON_DPAD_LEFT}, {"RIGHT", SDL_GAMEPAD_BUTTON_DPAD_RIGHT},
++                {"A", SDL_GAMEPAD_BUTTON_EAST}, {"B", SDL_GAMEPAD_BUTTON_SOUTH}, {"SELECT", SDL_GAMEPAD_BUTTON_BACK},
++                {"L2", 100}, {"R2", 101}, {"L3", 102}, {"R3", 103}};
++            for (auto &[nm, b] : names)
++                if (n.substr(4) == nm) panel_taps.push_back({f, 0, 0, b, (int)d});
++            continue;
++        }
++#endif
+         if (n.rfind("TOUCH_", 0) == 0) {
+             ScriptKey k{f, SDL_SCANCODE_UNKNOWN};
+             const size_t at = n.find('@');
+@@ -1519,6 +1739,26 @@ static void poll_input_devices(u32 &buttons, s16 &cx, s16 &cy, bool &touch, u16
+             key_tap_start = frame_count;
+         }
+     }
++#ifdef RECOMP_THOR_PANEL
++    if (thor_mode) {
++        // the panel took a button: what is held then stays away from the game until it is let go
++        static u32 swallow;
++        if (thor_swallow_arm.exchange(false)) swallow = buttons | BTN_SELECT;
++        swallow &= buttons;
++        buttons &= ~swallow;
++        // the Thor's L2, R2, L3, R3: the game's touch-screen buttons (thor_controls.cpp)
++        unsigned held = script_pad_held;
++        if (pad) {
++            if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000) held |= 1;
++            if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000) held |= 2;
++            if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_STICK)) held |= 4;
++            if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_STICK)) held |= 8;
++        }
++        int x, y;
++        if (thor_pad_touch(held, x, y) && !touch) touch = true, tx = (u16)x, ty = (u16)y;
++        buttons &= ~(BTN_ZL | BTN_ZR);  // (the triggers are the item slots here)
++    }
++#endif
+     if (!touch && frame_count < hud_tap_until) {  // the HUD button (profile: "button tap x y")
+         touch = true;
+         tx = (u16)std::clamp(hud_tap_x, 0, 319);
+@@ -1528,9 +1768,24 @@ static void poll_input_devices(u32 &buttons, s16 &cx, s16 &cy, bool &touch, u16
+         touch::poll(buttons, cx, cy, touch, tx, ty);
+         return;
+     }
+-    if (!touch && (mb & SDL_BUTTON_LMASK) && window2 && SDL_GetMouseFocus() == window2) {
++#ifdef __ANDROID__
++    if (!touch && thor_external) {  // a finger on the Thor's bottom display
++        float fx, fy;
++        if (thor_android::touch_at(fx, fy) && fy < kThorBotPicH) {
++            touch = true;
++            tx = (u16)std::clamp((int)(fx / kThorBotK), 0, 319);
++            ty = (u16)std::clamp((int)(fy / kThorBotK), 0, 239);
++        }
++    }
++#endif
++    if (!touch && (mb & SDL_BUTTON_LMASK) && window2 && SDL_GetMouseFocus() == window2 && !thor_panel_open()) {
+         float lx, ly;  // the bottom screen's own window
+         SDL_RenderCoordinatesFromWindow(renderer2, mx, my, &lx, &ly);
++        if (thor_mode) {  // (the window's pixels: the picture is 3.875 times the screen, the strip below it)
++            if (ly >= kThorBotPicH) lx = ly = -1;
++            lx /= kThorBotK;
++            ly /= kThorBotK;
++        }
+         if (lx >= 0 && lx < 320 && ly >= 0 && ly < 240) {
+             touch = true;
+             tx = (u16)lx;
+@@ -1548,7 +1803,7 @@ static void poll_input_devices(u32 &buttons, s16 &cx, s16 &cy, bool &touch, u16
+ 
+ // Tab, a right stick click or the swap button: the other screen (for now, when the game's profile picks it)
+ static void swap_screens() {
+-    if (window2) return;
++    if (bottom_apart()) return;
+     if (onescreen::active()) {  // one-screen play: the bottom screen's buttons are in the hub
+         onescreen::toggle_hub();
+         return;
+@@ -1800,6 +2055,14 @@ void frontend_run() {
+                 SDL_free(ids);
+                 if (!pad) touch::gamepad(false);
+             }
++#ifdef RECOMP_THOR_PANEL
++            // the Thor: Select opens our options, the d-pad, A and B work them; L3 and R3 are the game's
++            if (thor_mode && ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
++                if (thor_pad_button(ev.gbutton.button)) continue;
++                if (ev.gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_STICK || ev.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK)
++                    continue;
++            }
++#endif
+             // Select + Start: the menu, for gamepads whose Home button the system keeps (iOS)
+             if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && pad && !menu::is_open() &&
+                 ((ev.gbutton.button == SDL_GAMEPAD_BUTTON_START && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK)) ||
+@@ -1839,6 +2102,28 @@ void frontend_run() {
+                     ev.type == SDL_EVENT_MOUSE_BUTTON_UP || ev.type == SDL_EVENT_MOUSE_WHEEL)
+                     continue;
+             }
++#ifdef RECOMP_THOR_PANEL
++            if (thor_mode && window2 &&
++                (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_UP ||
++                 (ev.type == SDL_EVENT_MOUSE_MOTION && (ev.motion.state & SDL_BUTTON_LMASK))) &&
++                SDL_GetWindowFromID(ev.type == SDL_EVENT_MOUSE_MOTION ? ev.motion.windowID : ev.button.windowID) == window2 &&
++                (ev.type == SDL_EVENT_MOUSE_MOTION || ev.button.button == SDL_BUTTON_LEFT)) {
++                float lx, ly;  // a click on the bottom window: the panel first
++                const bool motion = ev.type == SDL_EVENT_MOUSE_MOTION;
++                SDL_RenderCoordinatesFromWindow(renderer2, motion ? ev.motion.x : ev.button.x, motion ? ev.motion.y : ev.button.y, &lx, &ly);
++                if (thor_panel::touch(ev.type != SDL_EVENT_MOUSE_BUTTON_UP, lx, ly)) continue;
++            }
++#endif
++            if (thor_mode && window2 && ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT &&
++                SDL_GetWindowFromID(ev.button.windowID) == window2) {
++                float lx, ly;  // the strip's buttons
++                SDL_RenderCoordinatesFromWindow(renderer2, ev.button.x, ev.button.y, &lx, &ly);
++                const SDL_FRect b = thor_menu_button();
++                if (lx >= b.x && lx < b.x + b.w && ly >= b.y && ly < b.y + b.h) {
++                    menu::toggle();
++                    continue;
++                }
++            }
+             if (!touch::enabled() && pip_mouse(ev)) continue;
+             if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT &&
+                 onescreen::overlay_open() && SDL_GetWindowFromID(ev.button.windowID) == window) {
+@@ -1858,11 +2143,14 @@ void frontend_run() {
+             }
+         }
+         if (touch::take_menu()) menu::toggle();
++#ifdef __ANDROID__
++        if (thor_android::take_menu()) menu::toggle();
++#endif
+         if (touch::take_swap()) swap_screens();
+         update_auto_scale();
+         menu::update();
+         if (menu::is_open() && !paused) touch::reset();  // (fingers lifted while it is open are not seen)
+-        paused = menu::is_open();
++        paused = menu::is_open() || thor_panel_open();
+         if (in_background) {  // (iOS) until the app is back on screen
+             std::this_thread::sleep_for(milliseconds(50));
+             next_vblank = steady_clock::now();
+@@ -1903,6 +2191,9 @@ void frontend_run() {
+                 if (typing) SDL_StartTextInput(window);
+                 else if (!menu::keyboard_open()) SDL_StopTextInput(window);
+             }
++#ifdef RECOMP_THOR_PANEL
++            if (!panel_taps.empty()) panel_script(frame_count);
++#endif
+             present();
+             static const char *peek = getenv("RECOMP_PEEK");
+             if (peek) {
+diff --git a/runtime/gpu/vertex.cpp b/runtime/gpu/vertex.cpp
+index 06172f8..5990f47 100644
+--- a/runtime/gpu/vertex.cpp
++++ b/runtime/gpu/vertex.cpp
+@@ -1,6 +1,7 @@
+ // Vertex loading, vertex shader invocation (parallel for batched draws), geometry shader pipeline
+ // and primitive assembly.
+ #include <algorithm>
++#include <cmath>
+ 
+ #include "gpu/pica.h"
+ 
+@@ -563,6 +564,27 @@ void vtx_finish_jobs() {
+ }
+ 
+ 
++// ---------------------------------------------------------------- a wider top screen (the AYN Thor's 16:9)
++// gpu_set_wide(k): the top screen's 3D cameras see k times wider (the picture is then stretched k times wider:
++// 16:9 / 5:3 = 1.0667). A camera is a perspective projection among the vertex uniforms (a row (0, 0, -1, 0))
++// whose two first rows have the 3DS top screen's shape (the screen is turned: row 0 is its height, row 1 its
++// width); its width row is scaled. Orthographic 2D (the HUD, menus) is left alone, and is only stretched.
++static float wide_k = 1;
++void gpu_set_wide(float k) { wide_k = k; }
++static void widen(float (*f)[4]) {
++    if (wide_k == 1) return;
++    const u32 fb = g.regs[R::FB_DIM];
++    if (((fb >> 12) & 0x3ff) + 1 != 400) return;  // (the top screen's render targets only)
++    for (int i = 0; i + 3 < 96; i++) {
++        const float *r0 = f[i], *r1 = f[i + 1], *r3 = f[i + 3];
++        if (r3[0] != 0 || r3[1] != 0 || r3[2] != -1 || r3[3] != 0) continue;
++        const float h = std::fabs(r0[1]), w = std::fabs(r1[0]);
++        if (r0[0] != 0 || r1[1] != 0 || w < 1e-3f || std::fabs(h / w - 5.0f / 3) > 0.02f) continue;
++        for (int c = 0; c < 4; c++) f[i + 1][c] /= wide_k;
++        i += 3;
++    }
++}
++
+ // ---------------------------------------------------------------- Metal vertex shading
+ namespace {
+ bool gpu_vs = false;  // vertex programs run as Metal compute kernels (GPU_CPU_VS=1: on the CPU)
+@@ -587,6 +609,7 @@ bool gpu_draw(const Loader &L, const ShaderProgram *prog, u32 entry, u32 outmask
+     job.vids_off = vids_off;
+     VsParamsG &P = job.p;
+     memcpy(P.f, g.vs.f, sizeof(P.f));
++    widen(P.f);
+     memcpy(P.defaults, g.default_attr, sizeof(P.defaults));
+     // vertex arrays: the byte ranges the draw reads, merged where attributes interleave
+     struct Range { u32 start, end, attr; };
+@@ -769,6 +792,7 @@ void vtx_draw(bool indexed) {
+     j.in_maxi = regs[R::VS + R::SH_INPUT_CFG] & 0xf;
+     j.in_map = (u64)regs[R::VS + R::SH_PERM_LO] | ((u64)regs[R::VS + R::SH_PERM_HI] << 32);
+     memcpy(j.f, g.vs.f, sizeof(j.f));
++    widen(reinterpret_cast<float (*)[4]>(j.f));
+     memcpy(j.b, g.vs.b, sizeof(j.b));
+     memcpy(j.iu, g.vs.i, sizeof(j.iu));
+     memcpy(j.defaults, g.default_attr, sizeof(j.defaults));
+diff --git a/runtime/main.cpp b/runtime/main.cpp
+index aff632d..6ee8132 100644
+--- a/runtime/main.cpp
++++ b/runtime/main.cpp
+@@ -14,7 +14,7 @@
+ #include <sys/stat.h>
+ 
+ #include "platform.h"
+-#if TARGET_OS_IOS
++#if TARGET_OS_IOS || defined(__ANDROID__)
+ #include <SDL3/SDL_main.h>  // UIKit owns the process: SDL starts the app and calls main() from it
+ #endif
+ 
+diff --git a/runtime/menu.h b/runtime/menu.h
+index 186026d..7f2682f 100644
+--- a/runtime/menu.h
++++ b/runtime/menu.h
+@@ -23,6 +23,7 @@ void frontend_set_fullscreen(bool on);
+ bool frontend_typing();  // the game's own keyboard is up and the host keyboard types into it (profile "keyboard")
+ void frontend_set_split(bool on);  // separate windows, one per screen
+ void frontend_set_scale_mode(int mode);  // 0 auto, 1-4
++void frontend_set_thor_wide();          // the AYN Thor's top display: g_settings.thor_wide applied
+ int frontend_current_scale();            // the internal resolution in use (0 without Metal)
+ [[noreturn]] void frontend_restart();
+ [[noreturn]] void frontend_choose_game();  // back to the game list (a multi-game app)
+diff --git a/runtime/services/fs.cpp b/runtime/services/fs.cpp
+index 709be73..5d3b792 100644
+--- a/runtime/services/fs.cpp
++++ b/runtime/services/fs.cpp
+@@ -180,6 +180,8 @@ static u64 next_archive = 1;
+ 
+ static int romfs_fd = -1;
+ static u64 romfs_size;
++static u64 romfs_at;  // where romfs.bin begins in its file (RECOMP_ROMFS: inside an Android app's APK)
++static ssize_t romfs_pread(void *buf, size_t n, off_t off) { return pread(romfs_fd, buf, n, off + (off_t)romfs_at); }
+ 
+ // RomFS index, for logging which files the game reads
+ struct RomfsFile {
+@@ -199,14 +201,14 @@ static std::vector<RomfsExtra> romfs_extra;
+ 
+ static void build_romfs_index() {
+     std::vector<u8> hdr(0x28);
+-    if (pread(romfs_fd, hdr.data(), 0x28, 0) != 0x28) return;
++    if (romfs_pread(hdr.data(), 0x28, 0) != 0x28) return;
+     auto u32at = [](const std::vector<u8> &b, size_t o) { u32 v; memcpy(&v, &b[o], 4); return v; };
+     u32 dmeta_off = u32at(hdr, 0x0C), dmeta_len = u32at(hdr, 0x10);
+     u32 fmeta_off = u32at(hdr, 0x1C), fmeta_len = u32at(hdr, 0x20);
+     u32 data_off = u32at(hdr, 0x24);
+     std::vector<u8> dm(dmeta_len), fm(fmeta_len);
+-    if (pread(romfs_fd, dm.data(), dmeta_len, dmeta_off) != (ssize_t)dmeta_len) return;
+-    if (pread(romfs_fd, fm.data(), fmeta_len, fmeta_off) != (ssize_t)fmeta_len) return;
++    if (romfs_pread(dm.data(), dmeta_len, dmeta_off) != (ssize_t)dmeta_len) return;
++    if (romfs_pread(fm.data(), fmeta_len, fmeta_off) != (ssize_t)fmeta_len) return;
+     auto name = [](const std::vector<u8> &b, size_t o, u32 len) {
+         std::string s;
+         for (u32 i = 0; i + 1 < len; i += 2) s += (char)b[o + i];
+@@ -301,11 +303,17 @@ static std::mutex romfs_mtx;
+ static bool open_romfs() {
+     std::lock_guard<std::mutex> lk(romfs_mtx);
+     if (romfs_fd >= 0) return true;
+-    const int fd = open((g_game.dir + "/romfs.bin").c_str(), O_RDONLY);
++    // RECOMP_ROMFS=<file>:<offset>:<size>: romfs.bin is that part of the file (stored in an APK, read in place)
++    char path[1024];
++    unsigned long long at = 0, sz = 0;
++    const char *rf = getenv("RECOMP_ROMFS");
++    const bool part = rf && sscanf(rf, "%1023[^:]:%llu:%llu", path, &at, &sz) == 3;
++    const int fd = open(part ? path : (g_game.dir + "/romfs.bin").c_str(), O_RDONLY);
+     if (fd < 0) return false;
+     struct stat st;
+     fstat(fd, &st);
+-    romfs_size = (u64)st.st_size;
++    romfs_at = part ? at : 0;
++    romfs_size = part ? sz : (u64)st.st_size;
+     romfs_fd = fd;
+     build_romfs_index();
+     return true;
+@@ -317,7 +325,7 @@ std::vector<u8> romfs_file(const std::string &path) {
+     for (const auto &f : romfs_index)
+         if (f.path == path) {
+             std::vector<u8> d(f.size);
+-            if (pread(romfs_fd, d.data(), f.size, (off_t)f.off) != (ssize_t)f.size) return {};
++            if (romfs_pread(d.data(), f.size, (off_t)f.off) != (ssize_t)f.size) return {};
+             return d;
+         }
+     return {};
+@@ -422,7 +430,7 @@ struct FileSession : Service {
+             if (romfs) {
+                 log_romfs_read(base + off);
+                 if (off >= size) n = 0;
+-                else n = pread(romfs_fd, gptr(dst), (size_t)std::min<u64>(len, size - off), (off_t)(base + off));
++                else n = romfs_pread(gptr(dst), (size_t)std::min<u64>(len, size - off), (off_t)(base + off));
+                 for (auto &x : romfs_extra)
+                     if (base + off >= x.off && base + off < x.off + x.size)
+                         n = pread(x.fd, gptr(dst), (size_t)std::min<u64>(len, x.off + x.size - base - off),
+diff --git a/runtime/settings.cpp b/runtime/settings.cpp
+index 947f95d..d4fedef 100644
+--- a/runtime/settings.cpp
++++ b/runtime/settings.cpp
+@@ -48,6 +48,8 @@ void settings_load() {
+     num("speed", s.speed);
+     num("volume", s.volume);
+     num("show_fps", s.show_fps);
++    num("thor_sharp", s.thor_sharp);
++    num("thor_wide", s.thor_wide);
+     num("aim_speed", s.aim_speed);
+     num("clock_offset", s.clock_offset);
+     num("auto_backup", s.auto_backup);
+@@ -90,7 +92,8 @@ void settings_save() {
+       << "\npip=" << s.pip << "\npip_corner=" << s.pip_corner << "\npip_x=" << s.pip_x << "\npip_y=" << s.pip_y
+       << "\npip_size=" << s.pip_size << "\nauto_focus=" << s.auto_focus << "\nhud=" << s.hud
+       << "\ntex_filter=" << s.tex_filter << "\nitem_stacks=" << s.stack_items << "\naim_speed=" << s.aim_speed
+-      << "\nfree_camera=" << s.free_camera << "\ncamera_invert_y=" << s.camera_invert_y << "\n";
++      << "\nfree_camera=" << s.free_camera << "\ncamera_invert_y=" << s.camera_invert_y
++      << "\nthor_sharp=" << s.thor_sharp << "\nthor_wide=" << s.thor_wide << "\n";
+ }
+ 
+ // ---- saves
+diff --git a/runtime/settings.h b/runtime/settings.h
+index 62331e9..9aee7e2 100644
+--- a/runtime/settings.h
++++ b/runtime/settings.h
+@@ -35,6 +35,8 @@ struct Settings {
+     bool stack_items = true;   // stacks in the pockets, for games whose profile has them (runtime/stacks.cpp)
+     bool free_camera = true;       // the right stick turns the camera, for games whose profile has it (freecam.cpp)
+     bool camera_invert_y = false;  // ...pushed up, it looks down
++    bool thor_wide = true;         // the AYN Thor's top display: 16:9 (3D seen wider, the rest stretched), or the 3DS's 5:3
++    int thor_sharp = 2;            // the AYN Thor's bottom display: sharpening of the picture, 0 off, 1 low, 2 medium, 3 high
+ };
+ 
+ extern Settings g_settings;

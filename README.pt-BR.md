@@ -1,0 +1,73 @@
+<div align="center">
+
+# The Legend of Zelda: Ocarina of Time 3D no AYN Thor
+
+**Nativo no AYN Thor, com as duas telas. Sem emulador.**
+
+[English](README.md) · **Português**
+
+<img src="docs/images/hero.jpg" alt="O jogo no Thor: a casa do Link em 16:9 em cima, mapa e itens na tela de baixo" width="70%">
+
+</div>
+
+## Índice
+
+- [Download](#download)
+- [O que é melhor que um emulador](#o-que-é-melhor-que-um-emulador)
+- [Modelos do AYN Thor](#modelos-do-ayn-thor)
+- [Como instalar](#como-instalar)
+- [Controles](#controles)
+- [Créditos e licença](#créditos-e-licença)
+
+## Download
+
+| Seu computador | Conversor |
+|:--|:--|
+| **Mac** (Apple silicon, macOS 13+) | [Ocarina3D-Converter-macOS.zip](https://github.com/aynthor-recomps/ocarina-3d/releases/latest/download/Ocarina3D-Converter-macOS.zip) |
+| **Windows** 10 ou 11 (64 bits) | [Ocarina3D-Converter-Windows.zip](https://github.com/aynthor-recomps/ocarina-3d/releases/latest/download/Ocarina3D-Converter-Windows.zip) |
+
+Você precisa da sua própria cópia do jogo, **versão europeia** (`.3ds`, `.cci`, `.cxi` ou `.cia`). O conversor a transforma num app Android (`.apk`) para o Thor, no seu próprio computador. **Nenhum arquivo do jogo vem incluído.**
+
+## O que é melhor que um emulador
+
+- 🎮 **Código nativo**: o jogo de 3DS traduzido para ARM ([3dsrecomp](https://github.com/nathsou/3dsrecomp)).
+- 🖥️ **16:9 na tela de cima**: a câmera mostra mais do mundo em vez de esticar; até 4× a resolução do 3DS, com bordas nítidas.
+- 📱 **A tela de baixo na resolução do Thor**, com nitidez, e um painel de **Opções** no visual do jogo.
+- 🔘 **Botões do Thor no lugar do toque**: itens I e II, visão em primeira pessoa e a Ocarina, sem tocar na tela.
+- 🚀 **Turnip** (driver aberto da Adreno) embutido, usado quando o driver do sistema não tem algo que o jogo precisa.
+- ⚙️ **Opções**: qualidade gráfica, bordas suaves, tela de cima 16:9 ou original, nitidez, câmera no analógico direito, volume, FPS. No idioma do jogo (inglês, francês, alemão, italiano, espanhol, português).
+
+## Modelos do AYN Thor
+
+| Modelo | Chip | RAM | Situação |
+|:--|:--|:--|:--|
+| **Thor Max** / **Pro** / **Thor** | Snapdragon 8 Gen 2 | 16 / 12 / 8 GB | 🟡 Feito para ele; testado num Thor virtual por enquanto |
+| **Thor Lite** | Snapdragon 865 | 8 GB | 🟡 Começa em 3× a resolução em vez de 4×; ainda não testado num |
+
+O jogo escolhe a resolução sozinho (**Qualidade gráfica: Automática**) e a reduz se uma cena ficar lenta.
+
+## Como instalar
+
+1. Abra o conversor no computador e escolha sua cópia do jogo.
+2. Clique em **Convert** e salve o `.apk` (alguns minutos; cerca de 500 MB, o jogo vai dentro).
+3. Copie o `.apk` para o Thor e abra-o lá para instalar.
+
+Uma cópia criptografada precisa também do `boot9.bin` do seu próprio 3DS, ao lado do arquivo do jogo (ou na pasta `sysdata` do Azahar ou do Citra).
+
+## Controles
+
+| Thor | No jogo |
+|:--|:--|
+| L2 / R2 | Itens **I** e **II** |
+| L3 | Visão em primeira pessoa (**VIEW**) |
+| R3 | A **Ocarina** |
+| Select | **Opções** (direcional para mover, A para mudar, B para fechar) |
+| Analógico direito | Câmera (dá para desligar nas Opções) |
+
+## Créditos e licença
+
+Feito com o [3dsrecomp](https://github.com/nathsou/3dsrecomp) de [nathsou](https://github.com/nathsou), que recompila o jogo; este port acrescenta a parte do Thor ([patches/](patches), [thor/](thor), [android/](android), [converter/](converter)). Também [Mesa](https://mesa3d.org) (Turnip), [libadrenotools](https://github.com/bylaws/libadrenotools), [SDL](https://libsdl.org) e todos em [THIRD_PARTY.md](THIRD_PARTY.md).
+
+Licença: [EUPL-1.2](LICENSE). Para compilar: [docs/BUILD.md](docs/BUILD.md).
+
+The Legend of Zelda pertence à Nintendo. Parte do [AYN Thor Dual-Screen Games](https://github.com/aynthor-recomps/aynthor-dualscreen-recomps). Sem afiliação com a Nintendo nem com a AYN.

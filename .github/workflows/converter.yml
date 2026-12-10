@@ -1,0 +1,52 @@
+# The converter for macOS and Windows. Nothing of the game's is in it: players convert their own copy on their own
+# computer. The kit's Android part and 3dsrecomp's tools (the same on every computer) come from the "kit" release
+# (docs/BUILD.md); this adds zig and Python for each system.
+name: Converter
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+env:
+  ZIG: 0.17.1
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: mac }
+          - { os: windows-latest, target: win }
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install ziglang==$ZIG pyinstaller==6.22.3
+      - name: The kit
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download kit -p android-kit.zip -R ${{ github.repository }}
+          mkdir kit && (cd kit && unzip -q ../android-kit.zip)
+          python converter/make_kit.py kit zig "$(python -c 'import ziglang, os; print(os.path.dirname(ziglang.__file__))')"
+      - name: The app
+        run: pyinstaller --noconfirm --distpath dist --workpath build/pyi converter/converter.spec
+      - name: Does the packed app start?      # (a file that is not the game: it must say so)
+        run: |
+          [ ${{ matrix.target }} = mac ] && app="dist/Ocarina 3D Converter.app/Contents/MacOS/Ocarina 3D Converter" || app="dist/Ocarina 3D Converter/tool.exe"
+          OOT_KIT="$PWD/kit" "$app" convert README.md | tee out.txt || true
+          grep -q '^problem' out.txt
+      - name: Pack (macOS)
+        if: matrix.target == 'mac'
+        run: |
+          app="dist/Ocarina 3D Converter.app"
+          cp -R kit "$app/Contents/Resources/kit"
+          codesign --force --deep --sign - "$app"
+          ditto -c -k --keepParent "$app" Ocarina3D-Converter-macOS.zip
+      - name: Pack (Windows)
+        if: matrix.target == 'win'
+        run: |
+          cp -R kit "dist/Ocarina 3D Converter/kit"
+          cd dist && 7z a -bso0 ../Ocarina3D-Converter-Windows.zip "Ocarina 3D Converter"
+      - uses: actions/upload-artifact@v4
+        with: { name: "converter-${{ matrix.target }}", path: Ocarina3D-Converter-*.zip, compression-level: 0, retention-days: 7 }

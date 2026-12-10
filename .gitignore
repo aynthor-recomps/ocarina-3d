@@ -1,0 +1,13 @@
+# Game files and builds: never commit
+*.3ds
+*.cci
+*.cxi
+*.cia
+*.bin
+!converter/**/*.bin
+*.apk
+kit/
+dist/
+build/
+__pycache__/
+.DS_Store
